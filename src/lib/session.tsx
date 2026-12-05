@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { Platform } from 'react-native';
 
 import type { TokenProvider } from './api';
 import {
@@ -50,23 +51,58 @@ interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-async function persist(bundle: TokenBundle | null): Promise<void> {
-  try {
-    if (bundle) {
-      await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(bundle));
-    } else {
-      await SecureStore.deleteItemAsync(SESSION_KEY);
+/**
+ * Session storage. Native keeps the bundle in SecureStore (the
+ * device keystore). SecureStore has no web implementation, so on
+ * web the bundle falls back to localStorage — the standard web
+ * trade-off (any script on the origin can read it), acceptable
+ * for the app's own web client; native is unaffected.
+ */
+const storage = {
+  async get(key: string): Promise<string | null> {
+    try {
+      if (Platform.OS === 'web') return window.localStorage.getItem(key);
+      return await SecureStore.getItemAsync(key);
+    } catch {
+      return null;
     }
-  } catch {
-    // SecureStore is unavailable on web; the session then lives in
-    // memory only for this run.
+  },
+  async set(key: string, value: string): Promise<void> {
+    try {
+      if (Platform.OS === 'web') {
+        window.localStorage.setItem(key, value);
+        return;
+      }
+      await SecureStore.setItemAsync(key, value);
+    } catch {
+      // Storage unavailable: the session lives in memory only.
+    }
+  },
+  async remove(key: string): Promise<void> {
+    try {
+      if (Platform.OS === 'web') {
+        window.localStorage.removeItem(key);
+        return;
+      }
+      await SecureStore.deleteItemAsync(key);
+    } catch {
+      // Nothing to clean up if storage is unavailable.
+    }
+  },
+};
+
+async function persist(bundle: TokenBundle | null): Promise<void> {
+  if (bundle) {
+    await storage.set(SESSION_KEY, JSON.stringify(bundle));
+  } else {
+    await storage.remove(SESSION_KEY);
   }
 }
 
 async function restore(): Promise<TokenBundle | null> {
+  const raw = await storage.get(SESSION_KEY);
+  if (!raw) return null;
   try {
-    const raw = await SecureStore.getItemAsync(SESSION_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as TokenBundle;
     if (!parsed.refreshToken || !parsed.accessToken) return null;
     return parsed;
