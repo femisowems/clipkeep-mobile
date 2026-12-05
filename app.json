@@ -2,6 +2,7 @@
   "expo": {
     "name": "ClipKeep",
     "slug": "clipkeep-mobile",
+    "owner": "starterdev",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -39,6 +40,11 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "7e4997c0-bac0-4075-940c-ecda64857cc9"
+      }
     }
   }
 }
