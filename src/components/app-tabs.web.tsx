@@ -1,3 +1,5 @@
+import type { Ref } from 'react';
+
 import {
   Tabs,
   TabList,
@@ -34,8 +36,14 @@ export default function AppTabs() {
 }
 
 export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps) {
+  // expo-router types the slot ref as the host element; Pressable wants a
+  // View ref. Same runtime object on web — bridge the two typings.
+  const { ref, ...slotProps } = props as TabTriggerSlotProps & { ref?: unknown };
   return (
-    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
+    <Pressable
+      {...slotProps}
+      ref={ref as Ref<View>}
+      style={({ pressed }) => pressed && styles.pressed}>
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>
