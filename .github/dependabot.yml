@@ -1,0 +1,33 @@
+# Dependabot — ClipKeep Mobile
+#
+# npm: weekly, minor+patch grouped into one PR.
+# Expo SDK majors are MANUAL: the SDK, React, and React Native move
+# together on Expo's schedule, so dependabot is told to never propose
+# a major bump for them. Minor/patch updates for those packages are
+# still fine (Expo ships compatible patch lines within an SDK).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "expo"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
