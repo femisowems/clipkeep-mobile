@@ -1,98 +1,209 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
+import { ClipDetail } from '@/components/clip-detail';
+import { ClipTile } from '@/components/clip-tile';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BottomTabInset, Spacing } from '@/constants/theme';
+import { pullAll } from '@/lib/api';
+import { listBoards, listClips, type BoardCount } from '@/lib/db';
+import { useSession } from '@/lib/session';
+import type { StoredClip } from '@/lib/types';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
+/**
+ * The Gallery (Design C): boards first, then the tile grid. Slice 1
+ * is pull-only — clips arrive from the cloud (copied on the Mac,
+ * once sync is on there); capture and push land in later slices.
+ */
+export default function GalleryScreen() {
+  const { tokens } = useSession();
+  const [clips, setClips] = useState<StoredClip[]>([]);
+  const [boards, setBoards] = useState<BoardCount[]>([]);
+  const [board, setBoard] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<StoredClip | null>(null);
+
+  const reload = useCallback(async () => {
+    const [all, boardCounts] = await Promise.all([listClips(), listBoards()]);
+    setClips(all);
+    setBoards(boardCounts);
+  }, []);
+
+  /** Pull + apply + reload, with no state writes of its own.
+   *  Returns false on failure. */
+  const doPull = useCallback(async (): Promise<boolean> => {
+    try {
+      await pullAll(tokens);
+      await reload();
+      return true;
+    } catch {
+      return false;
+    }
+  }, [tokens, reload]);
+
+  const sync = useCallback(async () => {
+    setSyncing(true);
+    setError(null);
+    const ok = await doPull();
+    if (!ok) setError('Sync failed. Check your connection and try again.');
+    setSyncing(false);
+  }, [doPull]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      await reload();
+      if (cancelled) return;
+      setSyncing(true);
+      const ok = await doPull();
+      if (cancelled) return;
+      if (!ok) setError('Sync failed. Check your connection and try again.');
+      setSyncing(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [reload, doPull]);
+
+  const visible = useMemo(
+    () => (board ? clips.filter((clip) => clip.board === board) : clips),
+    [clips, board],
   );
-}
 
-export default function HomeScreen() {
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <View style={styles.header}>
+          <ThemedText type="title">Gallery</ThemedText>
+          {syncing ? (
+            <ActivityIndicator />
+          ) : (
+            <ThemedText type="small" themeColor="textSecondary">
+              {clips.length} {clips.length === 1 ? 'clip' : 'clips'}
+            </ThemedText>
+          )}
+        </View>
+
+        {boards.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chips}>
+            <BoardChip label={`All · ${clips.length}`} active={board === null} onPress={() => setBoard(null)} />
+            {boards.map((b) => (
+              <BoardChip
+                key={b.name}
+                label={`${b.name} · ${b.count}`}
+                active={board === b.name}
+                onPress={() => setBoard(b.name)}
+              />
+            ))}
+          </ScrollView>
+        ) : null}
+
+        {error ? (
+          <ThemedText type="small" style={styles.error}>
+            {error}
           </ThemedText>
-        </ThemedView>
+        ) : null}
 
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {Platform.OS === 'web' && <WebBadge />}
+        <FlatList
+          data={visible}
+          keyExtractor={(clip) => clip.id}
+          numColumns={2}
+          columnWrapperStyle={styles.row}
+          contentContainerStyle={styles.grid}
+          renderItem={({ item }) => <ClipTile clip={item} tokens={tokens} onPress={setSelected} />}
+          refreshControl={<RefreshControl refreshing={syncing} onRefresh={sync} />}
+          ListEmptyComponent={
+            syncing ? undefined : (
+              <View style={styles.empty}>
+                <ThemedText type="subtitle">
+                  {board ? 'Nothing on this board yet' : 'No clips yet'}
+                </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
+                  {board
+                    ? 'Clips filed to this board on your Mac will appear here.'
+                    : 'Turn on sync in ClipKeep on your Mac (Settings → Account), copy something, and it will appear here. Pull down to refresh.'}
+                </ThemedText>
+              </View>
+            )
+          }
+        />
       </SafeAreaView>
+
+      <ClipDetail clip={selected} tokens={tokens} onClose={() => setSelected(null)} />
     </ThemedView>
   );
 }
 
+function BoardChip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress}>
+      <ThemedView type={active ? 'backgroundSelected' : 'backgroundElement'} style={styles.chip}>
+        <ThemedText type="small" themeColor={active ? 'text' : 'textSecondary'}>
+          {label}
+        </ThemedText>
+      </ThemedView>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
+  container: { flex: 1 },
+  safeArea: { flex: 1 },
+  header: {
     flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
+    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.two,
   },
-  heroSection: {
+  chips: {
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+  },
+  chip: {
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
+  error: { color: '#C0392B', paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  grid: {
+    paddingHorizontal: Spacing.three,
+    paddingBottom: BottomTabInset + Spacing.three,
+    gap: Spacing.two,
+    flexGrow: 1,
+  },
+  row: { gap: Spacing.two },
+  empty: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
+    gap: Spacing.two,
     paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    paddingTop: Spacing.six,
   },
-  title: {
-    textAlign: 'center',
-  },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
-  },
+  emptyText: { textAlign: 'center', lineHeight: 20 },
 });
