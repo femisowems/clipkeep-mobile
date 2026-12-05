@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import * as SQLite from 'expo-sqlite';
 
 import type { StoredClip } from './types';
@@ -32,6 +33,13 @@ function db(): Promise<SQLite.SQLiteDatabase> {
         value TEXT NOT NULL
       );
     `);
+    // Slice 2 migration: locally-created rows awaiting push carry
+    // dirty=1. (ALTER fails when the column already exists.)
+    try {
+      await database.execAsync('ALTER TABLE clips ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0');
+    } catch {
+      // Column already present.
+    }
     return database;
   })();
   return dbPromise;
@@ -124,4 +132,101 @@ export async function countClips(): Promise<number> {
 export async function wipeLocalStore(): Promise<void> {
   const database = await db();
   await database.execAsync('DELETE FROM clips; DELETE FROM meta;');
+}
+
+// MARK: - Slice 2: local capture + push bookkeeping
+
+/** Insert a clip created on this device. It starts at rev 0 with
+ *  dirty=1 — the push pass assigns its server rev. */
+export async function insertLocalClip(clip: StoredClip): Promise<void> {
+  const database = await db();
+  await database.runAsync(
+    `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, dirty)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1)`,
+    clip.id,
+    clip.kind,
+    clip.board,
+    clip.pinned ? 1 : 0,
+    clip.deleted ? 1 : 0,
+    clip.createdAt,
+    JSON.stringify({ ...clip, rev: 0 }),
+  );
+}
+
+/** Clips created here that the server has not accepted yet,
+ *  oldest first (push order). */
+export async function listPendingPush(): Promise<StoredClip[]> {
+  const database = await db();
+  const rows = await database.getAllAsync<PayloadRow>(
+    'SELECT payload FROM clips WHERE dirty = 1 AND deleted = 0 ORDER BY createdAt ASC',
+  );
+  return rows.map((row) => JSON.parse(row.payload) as StoredClip);
+}
+
+export async function countPendingPush(): Promise<number> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND deleted = 0',
+  );
+  return row?.n ?? 0;
+}
+
+/** Record a push outcome for one clip. When the server returned a
+ *  winning stored version (LWW loss), adopt it wholesale. */
+export async function markPushed(id: string, rev: number, current?: StoredClip): Promise<void> {
+  const database = await db();
+  if (current) {
+    await database.runAsync(
+      `UPDATE clips SET kind = ?, board = ?, pinned = ?, deleted = ?, createdAt = ?,
+       rev = ?, payload = ?, dirty = 0 WHERE id = ?`,
+      current.kind,
+      current.board,
+      current.pinned ? 1 : 0,
+      current.deleted ? 1 : 0,
+      current.createdAt,
+      current.rev,
+      JSON.stringify(current),
+      id,
+    );
+    return;
+  }
+  const rows = await database.getAllAsync<PayloadRow>('SELECT payload FROM clips WHERE id = ?', id);
+  if (rows.length === 0) return;
+  const clip = JSON.parse(rows[0].payload) as StoredClip;
+  clip.rev = rev;
+  await database.runAsync(
+    'UPDATE clips SET rev = ?, payload = ?, dirty = 0 WHERE id = ?',
+    rev,
+    JSON.stringify(clip),
+    id,
+  );
+}
+
+/** A record the server rejected outright (e.g. too large): stop
+ *  retrying it. It stays local-only at rev 0. */
+export async function markPushRejected(id: string): Promise<void> {
+  const database = await db();
+  await database.runAsync('UPDATE clips SET dirty = 0 WHERE id = ?', id);
+}
+
+/** The newest live clip, for capture de-duplication. */
+export async function latestClip(): Promise<StoredClip | null> {
+  const database = await db();
+  const rows = await database.getAllAsync<PayloadRow>(
+    'SELECT payload FROM clips WHERE deleted = 0 ORDER BY createdAt DESC LIMIT 1',
+  );
+  return rows.length > 0 ? (JSON.parse(rows[0].payload) as StoredClip) : null;
+}
+
+/** This device's stable id, minted on first use (record origins). */
+export async function deviceId(): Promise<string> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    'deviceId',
+  );
+  if (row) return row.value;
+  const id = randomUUID();
+  await setMeta('deviceId', id);
+  return id;
 }

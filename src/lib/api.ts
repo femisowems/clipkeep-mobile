@@ -1,6 +1,12 @@
 import { API_BASE } from './config';
-import { applyPullPage, getLastRev } from './db';
-import type { PullPage } from './types';
+import {
+  applyPullPage,
+  getLastRev,
+  listPendingPush,
+  markPushed,
+  markPushRejected,
+} from './db';
+import type { ClipRecord, PullPage, StoredClip } from './types';
 
 /**
  * The sync API client. Every call carries the access token as a
@@ -92,4 +98,135 @@ export async function presignDownload(
 export function imageExt(file: string): string {
   const dot = file.lastIndexOf('.');
   return dot >= 0 ? file.slice(dot + 1).toLowerCase() : '';
+}
+
+// MARK: - Slice 2: push
+
+interface PushResultItem {
+  id: string;
+  rev: number;
+  applied: boolean;
+  current?: StoredClip;
+  error?: string;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  heic: 'image/heic',
+  tiff: 'image/tiff',
+};
+
+interface PresignUpload {
+  exists: boolean;
+  uploadUrl?: string;
+}
+
+async function presignUpload(
+  sha256: string,
+  ext: string,
+  tokens: TokenProvider,
+): Promise<PresignUpload> {
+  const res = await authedFetch(
+    '/uploads/presign',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sha256, ext, action: 'upload' }),
+    },
+    tokens,
+  );
+  if (!res.ok) {
+    throw new Error(`Presign failed (${res.status}).`);
+  }
+  return (await res.json()) as PresignUpload;
+}
+
+/** Upload one image's bytes unless the server already has them
+ *  (content-addressed: an existing object is never re-sent). The
+ *  Content-Type must match the server's own derivation for the
+ *  extension — it is part of the signed URL. */
+async function ensureImageUploaded(clip: StoredClip, tokens: TokenProvider): Promise<void> {
+  if (!clip.image) return;
+  const ext = imageExt(clip.image.file) || 'png';
+  const presign = await presignUpload(clip.image.sha256, ext, tokens);
+  if (presign.exists || !presign.uploadUrl) return;
+  const { localImageFile } = await import('./capture');
+  const file = localImageFile(clip.image.sha256, ext);
+  if (!file.exists) {
+    throw new Error('Image bytes are missing on this device.');
+  }
+  const bytes = await file.bytes();
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  const res = await fetch(presign.uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': MIME_BY_EXT[ext] ?? 'application/octet-stream' },
+    body: buffer,
+  });
+  if (!res.ok) {
+    throw new Error(`Image upload failed (${res.status}).`);
+  }
+}
+
+export interface PushSummary {
+  pushed: number;
+  failed: number;
+}
+
+/** Push every locally-created clip the server hasn't accepted:
+ *  image bytes first (presigned), then the records in one batch.
+ *  Per-item outcomes are applied back to the store — an LWW loss
+ *  adopts the server's version; a rejected record stops retrying. */
+export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
+  const pending = await listPendingPush();
+  if (pending.length === 0) return { pushed: 0, failed: 0 };
+
+  const uploadable: StoredClip[] = [];
+  let failed = 0;
+  for (const clip of pending) {
+    try {
+      await ensureImageUploaded(clip, tokens);
+      uploadable.push(clip);
+    } catch {
+      failed += 1;
+    }
+  }
+  if (uploadable.length === 0) return { pushed: 0, failed };
+
+  const records: ClipRecord[] = uploadable.map(({ rev: _rev, serverUpdatedAt: _srv, ...rest }) => rest);
+  const res = await authedFetch(
+    '/sync/push',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clips: records }),
+    },
+    tokens,
+  );
+  if (!res.ok) {
+    throw new Error(`Push failed (${res.status}).`);
+  }
+  const body = (await res.json()) as { results: PushResultItem[] };
+  let pushed = 0;
+  for (const result of body.results) {
+    if (result.applied) {
+      await markPushed(result.id, result.rev);
+      pushed += 1;
+    } else if (result.error) {
+      await markPushRejected(result.id);
+      failed += 1;
+    } else if (result.current) {
+      await markPushed(result.id, result.current.rev, result.current);
+      pushed += 1;
+    } else {
+      failed += 1;
+    }
+  }
+  return { pushed, failed };
 }

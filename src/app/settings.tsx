@@ -5,8 +5,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Spacing } from '@/constants/theme';
-import { pullAll } from '@/lib/api';
-import { countClips, getLastRev } from '@/lib/db';
+import { pullAll, pushPending } from '@/lib/api';
+import { countClips, countPendingPush, getLastRev } from '@/lib/db';
 import { useSession } from '@/lib/session';
 
 /**
@@ -17,23 +17,30 @@ import { useSession } from '@/lib/session';
 export default function SettingsScreen() {
   const { email, signOut, tokens } = useSession();
   const [clipCount, setClipCount] = useState<number | null>(null);
+  const [pendingCount, setPendingCount] = useState(0);
   const [lastRev, setLastRev] = useState<number | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   const reloadStats = useCallback(async () => {
-    const [count, rev] = await Promise.all([countClips(), getLastRev()]);
+    const [count, rev, pending] = await Promise.all([countClips(), getLastRev(), countPendingPush()]);
     setClipCount(count);
     setLastRev(rev);
+    setPendingCount(pending);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [count, rev] = await Promise.all([countClips(), getLastRev()]);
+      const [count, rev, pending] = await Promise.all([
+        countClips(),
+        getLastRev(),
+        countPendingPush(),
+      ]);
       if (cancelled) return;
       setClipCount(count);
       setLastRev(rev);
+      setPendingCount(pending);
     })();
     return () => {
       cancelled = true;
@@ -44,9 +51,13 @@ export default function SettingsScreen() {
     setSyncing(true);
     setNote(null);
     try {
+      const push = await pushPending(tokens);
       const changed = await pullAll(tokens);
       await reloadStats();
-      setNote(changed > 0 ? `Synced — ${changed} update${changed === 1 ? '' : 's'} applied.` : 'Already up to date.');
+      const parts: string[] = [];
+      if (push.pushed > 0) parts.push(`${push.pushed} sent up`);
+      if (changed > 0) parts.push(`${changed} update${changed === 1 ? '' : 's'} applied`);
+      setNote(parts.length > 0 ? `Synced — ${parts.join(', ')}.` : 'Already up to date.');
     } catch {
       setNote('Sync failed. Check your connection and try again.');
     } finally {
@@ -88,6 +99,7 @@ export default function SettingsScreen() {
             <ThemedText type="small">
               {clipCount === null ? '…' : `${clipCount} clip${clipCount === 1 ? '' : 's'}`}
               {lastRev !== null && lastRev > 0 ? ` · sync position ${lastRev}` : ''}
+              {pendingCount > 0 ? ` · ${pendingCount} waiting to sync` : ''}
             </ThemedText>
             {note ? <ThemedText type="small">{note}</ThemedText> : null}
             <Pressable
