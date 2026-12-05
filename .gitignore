@@ -1,5 +1,3 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
-
 # dependencies
 node_modules/
 
@@ -12,11 +10,6 @@ expo-env.d.ts
 # Native
 .kotlin/
 *.orig.*
-*.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
 
 # Metro
 .metro-health-check*
@@ -30,7 +23,8 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# local env files — NEVER commit secrets
+.env
 .env*.local
 
 # typescript
@@ -38,6 +32,19 @@ yarn-error.*
 
 example
 
-# generated native folders
+# generated native folders are recreated by `expo prebuild`
+# (Continuous Native Generation — do not commit ios/ or android/)
 /ios
 /android
+
+# signing material — NEVER commit
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.cer
+*.mobileprovision
+credentials.json
+google-services.json
+GoogleService-Info.plist
