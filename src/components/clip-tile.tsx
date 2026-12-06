@@ -118,6 +118,13 @@ export function ClipTile({
           <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.footerText}>
             {footerText(clip)}
           </ThemedText>
+          {clip.board ? (
+            <ThemedView type="backgroundSelected" style={styles.boardTag}>
+              <ThemedText type="small" numberOfLines={1} style={styles.boardTagText}>
+                {clip.board}
+              </ThemedText>
+            </ThemedView>
+          ) : null}
           {clip.pinned ? (
             <ThemedText type="small" style={styles.pinned}>
               PINNED
@@ -151,5 +158,7 @@ const styles = StyleSheet.create({
   swatch: { flex: 1, borderRadius: 8, minHeight: 84 },
   footer: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   footerText: { flex: 1, fontSize: 11 },
+  boardTag: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, maxWidth: 96 },
+  boardTagText: { fontSize: 10, fontWeight: '700' },
   pinned: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
 });
