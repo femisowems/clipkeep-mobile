@@ -1,0 +1,14 @@
+{
+  "comment": "The ClipKeep sync wire contract (schema 1), mirrored from the backend's lambda/shared.ts ClipRecord and the push handler's validation (lambda/push.ts). The Mac's SyncClipRecord (main.swift), the mobile ClipRecord (src/lib/types.ts) and the backend all speak exactly this shape. Change all three together, and this file with them.",
+  "recordKeys": [
+    "schema", "id", "kind", "text", "linkTitle", "image", "ocrText", "file",
+    "sourceApp", "sourceId", "createdAt", "updatedAt", "pinned", "board",
+    "origin", "deleted"
+  ],
+  "storedExtraKeys": ["rev", "serverUpdatedAt"],
+  "kinds": ["text", "link", "image", "file", "color"],
+  "imageKeys": ["file", "sha256", "width", "height"],
+  "fileKeys": ["name", "size", "bytesSynced"],
+  "originKeys": ["deviceId", "platform"],
+  "pushRules": { "maxBatch": 100, "maxRecordBytes": 380000 }
+}

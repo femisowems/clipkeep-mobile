@@ -1,0 +1,67 @@
+[
+  {
+    "schema": 1, "id": "11111111-1111-4111-8111-111111111111", "kind": "text",
+    "text": "Fair enough, not ideal — but not a bad place to pause for today.",
+    "sourceApp": "Chrome", "sourceId": null,
+    "createdAt": 1765000000, "updatedAt": 1765000000,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-mac-1", "platform": "macos" },
+    "deleted": false
+  },
+  {
+    "schema": 1, "id": "22222222-2222-4222-8222-222222222222", "kind": "link",
+    "text": "https://www.amazon.ca/dp/example",
+    "linkTitle": "The Searching: The Hundred — Book 5",
+    "sourceApp": "Chrome", "sourceId": null,
+    "createdAt": 1765000100, "updatedAt": 1765000200,
+    "pinned": true, "board": null,
+    "origin": { "deviceId": "device-mac-1", "platform": "macos" },
+    "deleted": false
+  },
+  {
+    "schema": 1, "id": "33333333-3333-4333-8333-333333333333", "kind": "image",
+    "image": { "file": "screenshot.png", "sha256": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899", "width": 1200, "height": 800 },
+    "ocrText": "Invoice total: $42.00",
+    "sourceApp": "Screenshot", "sourceId": null,
+    "createdAt": 1765000300, "updatedAt": 1765000300,
+    "pinned": false, "board": "Amazon prep",
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": false
+  },
+  {
+    "schema": 1, "id": "44444444-4444-4444-8444-444444444444", "kind": "file",
+    "file": { "name": "report.pdf", "size": 102400, "bytesSynced": false },
+    "sourceApp": "Finder", "sourceId": null,
+    "createdAt": 1765000400, "updatedAt": 1765000400,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-mac-1", "platform": "macos" },
+    "deleted": false
+  },
+  {
+    "schema": 1, "id": "55555555-5555-4555-8555-555555555555", "kind": "color",
+    "text": "#B0D0D3",
+    "sourceApp": "Chrome", "sourceId": null,
+    "createdAt": 1765000500, "updatedAt": 1765000500,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": false
+  },
+  {
+    "schema": 1, "id": "66666666-6666-4666-8666-666666666666", "kind": "text",
+    "text": "504229",
+    "sourceApp": "Messages", "sourceId": null,
+    "createdAt": 1765000600, "updatedAt": 1765000700,
+    "pinned": true, "board": "Codes",
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": false
+  },
+  {
+    "schema": 1, "id": "77777777-7777-4777-8777-777777777777", "kind": "text",
+    "text": "Deleted on the phone",
+    "sourceApp": "Chrome", "sourceId": null,
+    "createdAt": 1765000800, "updatedAt": 1765000900,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": true
+  }
+]
