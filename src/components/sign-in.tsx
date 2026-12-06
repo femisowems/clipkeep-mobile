@@ -27,16 +27,33 @@ export const BRAND_ACCENT = '#E4572E';
  */
 export function SignInScreen() {
   const theme = useTheme();
-  const { beginEmailOtp, completeEmailOtp, cancelEmailOtp } = useSession();
+  const { beginEmailOtp, completeEmailOtp, cancelEmailOtp, signInWithGoogle } = useSession();
 
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const showError = (err: unknown) => {
     setError(err instanceof AuthError ? err.message : 'Something went wrong. Try again.');
+  };
+
+  const google = async () => {
+    setGoogleBusy(true);
+    setError(null);
+    try {
+      await signInWithGoogle();
+      // The session gate swaps this screen for the app on success.
+    } catch (err) {
+      // Backing out of the Google sheet is not an error.
+      if (!(err instanceof AuthError && err.code === 'Cancelled')) {
+        showError(err);
+      }
+    } finally {
+      setGoogleBusy(false);
+    }
   };
 
   const sendCode = async () => {
@@ -156,7 +173,35 @@ export function SignInScreen() {
                 <ThemedText type="linkPrimary">Use a different email</ThemedText>
               </Pressable>
             </View>
-          ) : null}
+          ) : (
+            <>
+              <View style={styles.dividerRow}>
+                <View style={[styles.dividerLine, { backgroundColor: theme.backgroundSelected }]} />
+                <ThemedText type="small" themeColor="textSecondary">
+                  or
+                </ThemedText>
+                <View style={[styles.dividerLine, { backgroundColor: theme.backgroundSelected }]} />
+              </View>
+              <Pressable
+                onPress={google}
+                disabled={busy || googleBusy}
+                style={({ pressed }) => [
+                  styles.googleButton,
+                  { borderColor: theme.backgroundSelected },
+                  (pressed || googleBusy) && styles.pressed,
+                ]}>
+                {googleBusy ? (
+                  <ActivityIndicator color={theme.text} />
+                ) : (
+                  <ThemedText type="smallBold">Continue with Google</ThemedText>
+                )}
+              </Pressable>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.googleNote}>
+                Use the Google account you use with ClipKeep on your Mac, so both show the same
+                library.
+              </ThemedText>
+            </>
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ThemedView>
@@ -198,4 +243,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: Spacing.one,
   },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    marginTop: Spacing.one,
+  },
+  dividerLine: { flex: 1, height: 1 },
+  googleButton: {
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  googleNote: { textAlign: 'center', lineHeight: 18 },
 });
