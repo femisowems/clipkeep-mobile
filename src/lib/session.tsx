@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import * as WebBrowser from 'expo-web-browser';
 import {
   createContext,
   useCallback,
@@ -15,13 +16,20 @@ import type { TokenProvider } from './api';
 import {
   accessTokenStale,
   AuthError,
+  createPkcePair,
+  exchangeAuthCode,
+  googleAuthorizeUrl,
   initiateEmailOtp,
   refreshTokens,
   respondEmailOtp,
   revokeRefreshToken,
   type TokenBundle,
 } from './cognito';
+import { REDIRECT_URI } from './config';
 import { wipeLocalStore } from './db';
+
+// Completes a pending hosted-UI redirect on web / app resume.
+WebBrowser.maybeCompleteAuthSession();
 
 /**
  * The session: one token bundle, persisted whole in SecureStore
@@ -44,6 +52,10 @@ interface SessionContextValue {
   completeEmailOtp: (code: string) => Promise<void>;
   /** Abandon a half-finished sign-in. */
   cancelEmailOtp: () => void;
+  /** Google sign-in via the hosted UI (code + PKCE in a web auth
+   *  session). Throws AuthError code 'Cancelled' when the user
+   *  backs out — callers treat that as silent. */
+  signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   /** The API layer's token source (stable identity). */
   tokens: TokenProvider;
@@ -215,6 +227,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     pendingOtpRef.current = null;
   }, []);
 
+  const signInWithGoogle = useCallback(async () => {
+    const { verifier, challenge } = await createPkcePair();
+    const result = await WebBrowser.openAuthSessionAsync(
+      googleAuthorizeUrl(challenge),
+      REDIRECT_URI,
+    );
+    if (result.type !== 'success') {
+      throw new AuthError('Cancelled', 'Google sign-in was cancelled.');
+    }
+    const query = result.url.split('?')[1] ?? '';
+    const code = new URLSearchParams(query.split('#')[0]).get('code');
+    if (!code) {
+      throw new AuthError(
+        'Unknown',
+        'Something went wrong talking to ClipKeep Cloud. Check your connection and try again.',
+      );
+    }
+    const bundle = await exchangeAuthCode(code, verifier);
+    await adopt(bundle);
+  }, [adopt]);
+
   const signOut = useCallback(async () => {
     const current = bundleRef.current;
     if (current) {
@@ -231,10 +264,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       beginEmailOtp,
       completeEmailOtp,
       cancelEmailOtp,
+      signInWithGoogle,
       signOut,
       tokens,
     }),
-    [status, email, beginEmailOtp, completeEmailOtp, cancelEmailOtp, signOut, tokens],
+    [status, email, beginEmailOtp, completeEmailOtp, cancelEmailOtp, signInWithGoogle, signOut, tokens],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -17,5 +17,10 @@ export const IDP_ENDPOINT = `https://cognito-idp.${REGION}.amazonaws.com/`;
 export const TOKEN_ENDPOINT = `https://${HOSTED_DOMAIN}/oauth2/token`;
 export const REVOKE_ENDPOINT = `https://${HOSTED_DOMAIN}/oauth2/revoke`;
 
+/** The hosted-UI authorize endpoint (Google sign-in) and the app
+ *  callback the Android client was minted with. */
+export const AUTHORIZE_ENDPOINT = `https://${HOSTED_DOMAIN}/oauth2/authorize`;
+export const REDIRECT_URI = 'clipkeep://auth';
+
 /** The sync API (HTTP API, us-east-1). */
 export const API_BASE = 'https://ajiilxo2e6.execute-api.us-east-1.amazonaws.com';
