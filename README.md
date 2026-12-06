@@ -1,4 +1,16 @@
-# ClipKeep Mobile
+<p align="center">
+  <img src="assets/images/icon.png" width="160" alt="ClipKeep app icon">
+</p>
+
+<h1 align="center">ClipKeep Mobile</h1>
+
+<p align="center"><strong>Everything you copy, kept — on your phone, in sync with your Mac.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/femisowems/clipkeep-mobile/actions/workflows/ci.yml"><img src="https://github.com/femisowems/clipkeep-mobile/actions/workflows/ci.yml/badge.svg" alt="Build status"></a>
+  <a href="https://expo.dev/accounts/starterdev/projects/clipkeep-mobile/builds"><img src="https://img.shields.io/badge/version-v1.0.0-e4572e" alt="Latest version"></a>
+  <a href="https://github.com/femisowems/clipkeep-mobile/blob/main/LICENSE"><img src="https://img.shields.io/github/license/femisowems/clipkeep-mobile" alt="License"></a>
+</p>
 
 ClipKeep for iOS and Android — the React Native companion to
 [ClipKeep for Mac](https://github.com/femisowems/clipkeep). A
