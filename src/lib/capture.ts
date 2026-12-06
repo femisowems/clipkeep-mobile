@@ -85,26 +85,43 @@ export function localImageFile(sha256: string, ext: string): File {
 }
 
 async function recordFromClipboardImage(): Promise<ClipRecord | null> {
-  const image = await Clipboard.getImageAsync({ format: 'png' });
-  if (!image || !image.data) return null;
-  const sha256 = await digestStringAsync(CryptoDigestAlgorithm.SHA256, image.data, {
-    encoding: CryptoEncoding.BASE64,
-  });
-  const file = localImageFile(sha256, 'png');
-  if (!file.exists) {
-    imagesDir().create({ idempotent: true, intermediates: true });
-    file.create({ overwrite: true });
-    file.write(base64ToBytes(image.data));
+  // Some Android clipboard providers can't transcode the copied
+  // image to PNG (Samsung's screenshot tooling is one); JPEG is
+  // the fallback format, stored under its own extension so the
+  // presign pass derives the right content type.
+  const attempts: { format: 'png' | 'jpeg'; ext: string }[] = [
+    { format: 'png', ext: 'png' },
+    { format: 'jpeg', ext: 'jpg' },
+  ];
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      const image = await Clipboard.getImageAsync({ format: attempt.format });
+      if (!image || !image.data) continue;
+      const sha256 = await digestStringAsync(CryptoDigestAlgorithm.SHA256, image.data, {
+        encoding: CryptoEncoding.BASE64,
+      });
+      const file = localImageFile(sha256, attempt.ext);
+      if (!file.exists) {
+        imagesDir().create({ idempotent: true, intermediates: true });
+        file.create({ overwrite: true });
+        file.write(base64ToBytes(image.data));
+      }
+      return {
+        ...(await baseRecord('image')),
+        image: {
+          file: `phone-${sha256.slice(0, 8)}.${attempt.ext}`,
+          sha256,
+          width: image.size?.width,
+          height: image.size?.height,
+        },
+      };
+    } catch (e) {
+      lastError = e;
+    }
   }
-  return {
-    ...(await baseRecord('image')),
-    image: {
-      file: `phone-${sha256.slice(0, 8)}.png`,
-      sha256,
-      width: image.size?.width,
-      height: image.size?.height,
-    },
-  };
+  if (lastError) throw lastError;
+  return null;
 }
 
 function sameContent(a: ClipRecord, b: ClipRecord): boolean {
@@ -136,8 +153,11 @@ export async function captureClipboard(): Promise<CaptureResult> {
       if (record) return await saveRecord(record);
     }
     return { status: 'empty' };
-  } catch {
-    return { status: 'failed', message: "Couldn't read the clipboard. Try again." };
+  } catch (e) {
+    // Dev-stage diagnostics: carry the native reason in the note so
+    // a screenshot of the failure says what actually went wrong.
+    const detail = e instanceof Error ? e.message : String(e);
+    return { status: 'failed', message: `Couldn't read the clipboard. ${detail.slice(0, 120)}` };
   }
 }
 
