@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -9,21 +9,25 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useShareIntent } from 'expo-share-intent';
 
 import { ClipDetail } from '@/components/clip-detail';
 import { ClipTile } from '@/components/clip-tile';
+import { BRAND_ACCENT } from '@/components/sign-in';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Spacing } from '@/constants/theme';
-import { pullAll } from '@/lib/api';
-import { listBoards, listClips, type BoardCount } from '@/lib/db';
+import { pullAll, pushPending } from '@/lib/api';
+import { captureClipboard, captureSharedText } from '@/lib/capture';
+import { countPendingPush, listBoards, listClips, type BoardCount } from '@/lib/db';
 import { useSession } from '@/lib/session';
 import type { StoredClip } from '@/lib/types';
 
 /**
  * The Gallery (Design C): boards first, then the tile grid. Slice 1
- * is pull-only — clips arrive from the cloud (copied on the Mac,
- * once sync is on there); capture and push land in later slices.
+ * pulled clips in from the cloud; slice 2 adds deliberate capture
+ * (the Save button + the Android share sheet) and push, so clips
+ * can start here and reach the Mac.
  */
 export default function GalleryScreen() {
   const { tokens } = useSession();
@@ -31,19 +35,28 @@ export default function GalleryScreen() {
   const [boards, setBoards] = useState<BoardCount[]>([]);
   const [board, setBoard] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<StoredClip | null>(null);
 
   const reload = useCallback(async () => {
-    const [all, boardCounts] = await Promise.all([listClips(), listBoards()]);
+    const [all, boardCounts, pending] = await Promise.all([
+      listClips(),
+      listBoards(),
+      countPendingPush(),
+    ]);
     setClips(all);
     setBoards(boardCounts);
+    setPendingCount(pending);
   }, []);
 
-  /** Pull + apply + reload, with no state writes of its own.
-   *  Returns false on failure. */
-  const doPull = useCallback(async (): Promise<boolean> => {
+  /** Push local captures, then pull + apply + reload, with no
+   *  state writes of its own. Returns false on failure. */
+  const doSync = useCallback(async (): Promise<boolean> => {
     try {
+      await pushPending(tokens);
       await pullAll(tokens);
       await reload();
       return true;
@@ -55,10 +68,10 @@ export default function GalleryScreen() {
   const sync = useCallback(async () => {
     setSyncing(true);
     setError(null);
-    const ok = await doPull();
+    const ok = await doSync();
     if (!ok) setError('Sync failed. Check your connection and try again.');
     setSyncing(false);
-  }, [doPull]);
+  }, [doSync]);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,7 +79,7 @@ export default function GalleryScreen() {
       await reload();
       if (cancelled) return;
       setSyncing(true);
-      const ok = await doPull();
+      const ok = await doSync();
       if (cancelled) return;
       if (!ok) setError('Sync failed. Check your connection and try again.');
       setSyncing(false);
@@ -74,7 +87,48 @@ export default function GalleryScreen() {
     return () => {
       cancelled = true;
     };
-  }, [reload, doPull]);
+  }, [reload, doSync]);
+
+  const capture = useCallback(async () => {
+    setCapturing(true);
+    setNote(null);
+    setError(null);
+    const result = await captureClipboard();
+    if (result.status === 'saved') {
+      await reload();
+      const ok = await doSync();
+      setNote(ok ? 'Saved and synced ✓' : 'Saved on this phone — will sync when you reconnect.');
+    } else if (result.status === 'duplicate') {
+      setNote("That's already your newest clip.");
+    } else if (result.status === 'empty') {
+      setNote('Nothing to save — copy something first, then tap Save.');
+    } else {
+      setNote(result.message);
+    }
+    setCapturing(false);
+  }, [reload, doSync]);
+
+  // Share-sheet arrivals (Android intent; a dev-build feature —
+  // Expo Go has no share target). Saved through the capture path.
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
+  const shareHandled = useRef(false);
+  useEffect(() => {
+    if (!hasShareIntent || shareHandled.current) return;
+    shareHandled.current = true;
+    (async () => {
+      const shared = shareIntent.webUrl ?? shareIntent.text ?? null;
+      resetShareIntent();
+      if (!shared) return;
+      const result = await captureSharedText(shared);
+      if (result.status === 'saved') {
+        await reload();
+        const ok = await doSync();
+        setNote(ok ? 'Shared clip saved and synced ✓' : 'Shared clip saved on this phone.');
+      } else if (result.status === 'duplicate') {
+        setNote("That shared clip is already your newest clip.");
+      }
+    })();
+  }, [hasShareIntent, shareIntent, resetShareIntent, reload, doSync]);
 
   const visible = useMemo(
     () => (board ? clips.filter((clip) => clip.board === board) : clips),
@@ -91,8 +145,32 @@ export default function GalleryScreen() {
           ) : (
             <ThemedText type="small" themeColor="textSecondary">
               {clips.length} {clips.length === 1 ? 'clip' : 'clips'}
+              {pendingCount > 0 ? ` · ${pendingCount} to sync` : ''}
             </ThemedText>
           )}
+        </View>
+
+        <View style={styles.captureBar}>
+          <Pressable
+            onPress={capture}
+            disabled={capturing}
+            style={({ pressed }) => [
+              styles.captureButton,
+              (pressed || capturing) && styles.pressed,
+            ]}>
+            {capturing ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <ThemedText type="smallBold" style={styles.captureLabel}>
+                ＋ Save clipboard
+              </ThemedText>
+            )}
+          </Pressable>
+          {note ? (
+            <ThemedText type="small" themeColor="textSecondary" style={styles.note}>
+              {note}
+            </ThemedText>
+          ) : null}
         </View>
 
         {boards.length > 0 ? (
@@ -135,7 +213,7 @@ export default function GalleryScreen() {
                 <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
                   {board
                     ? 'Clips filed to this board on your Mac will appear here.'
-                    : 'Turn on sync in ClipKeep on your Mac (Settings → Account), copy something, and it will appear here. Pull down to refresh.'}
+                    : 'Copy something anywhere, then tap Save clipboard above. Clips from your Mac appear here too once sync is on there (Settings → Account).'}
                 </ThemedText>
               </View>
             )
@@ -184,6 +262,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.two,
   },
+  captureBar: {
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+    gap: Spacing.one,
+  },
+  captureButton: {
+    backgroundColor: BRAND_ACCENT,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  captureLabel: { color: '#FFFFFF' },
+  note: { textAlign: 'center' },
+  pressed: { opacity: 0.75 },
   chip: {
     borderRadius: 999,
     paddingHorizontal: Spacing.three,
