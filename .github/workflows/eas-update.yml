@@ -1,0 +1,57 @@
+name: EAS Update
+
+# Publishes an over-the-air JS update. Runs automatically on every
+# push to main (preview channel) and can be run manually for any
+# channel. Only reaches builds that already contain expo-updates
+# and a matching runtime version — native changes still need a
+# full EAS Build.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Update channel to publish to
+        required: true
+        default: preview
+        type: choice
+        options:
+          - preview
+          - development
+          - production
+      message:
+        description: Update message (optional; defaults to the commit message)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eas-update-${{ github.event.inputs.channel || 'preview' }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Publish update
+        env:
+          CHANNEL: ${{ github.event.inputs.channel || 'preview' }}
+          UPDATE_MESSAGE: ${{ github.event.inputs.message || github.event.head_commit.message || 'Manual update' }}
+        run: eas update --channel "$CHANNEL" --message "$UPDATE_MESSAGE" --non-interactive
