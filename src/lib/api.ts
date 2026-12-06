@@ -190,6 +190,11 @@ export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
   const uploadable: StoredClip[] = [];
   let failed = 0;
   for (const clip of pending) {
+    if (clip.deleted) {
+      // A tombstone carries no bytes — never upload on its behalf.
+      uploadable.push(clip);
+      continue;
+    }
     try {
       await ensureImageUploaded(clip, tokens);
       uploadable.push(clip);

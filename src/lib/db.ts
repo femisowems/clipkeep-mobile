@@ -127,6 +127,14 @@ export async function countClips(): Promise<number> {
   return row?.n ?? 0;
 }
 
+export async function countPinned(): Promise<number> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM clips WHERE deleted = 0 AND pinned = 1',
+  );
+  return row?.n ?? 0;
+}
+
 /** Drop everything local (sign-out). The next sign-in re-pulls from
  *  rev 0. */
 export async function wipeLocalStore(): Promise<void> {
@@ -153,12 +161,14 @@ export async function insertLocalClip(clip: StoredClip): Promise<void> {
   );
 }
 
-/** Clips created here that the server has not accepted yet,
- *  oldest first (push order). */
+/** Clips with changes the server has not accepted yet, oldest first
+ *  (push order). Tombstones are included once the server knows the
+ *  clip (rev > 0) — a delete of a never-pushed clip is dropped
+ *  locally by mutateClip instead. */
 export async function listPendingPush(): Promise<StoredClip[]> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
-    'SELECT payload FROM clips WHERE dirty = 1 AND deleted = 0 ORDER BY createdAt ASC',
+    'SELECT payload FROM clips WHERE dirty = 1 AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC',
   );
   return rows.map((row) => JSON.parse(row.payload) as StoredClip);
 }
@@ -166,7 +176,7 @@ export async function listPendingPush(): Promise<StoredClip[]> {
 export async function countPendingPush(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND deleted = 0',
+    'SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND (deleted = 0 OR rev > 0)',
   );
   return row?.n ?? 0;
 }
@@ -229,4 +239,74 @@ export async function deviceId(): Promise<string> {
   const id = randomUUID();
   await setMeta('deviceId', id);
   return id;
+}
+
+// MARK: - Slice 3: pin / board / delete mutations + local boards
+
+/** Apply a local mutation (pin, board move, delete) to one clip:
+ *  update the payload + index columns, bump updatedAt (the server's
+ *  last-writer-wins key) and mark the row dirty so the next push
+ *  carries it. A clip deleted before it ever reached the server
+ *  (rev 0) is dropped outright — there is nothing to tombstone.
+ *  Returns the mutated clip, or null when the id is unknown or the
+ *  clip was dropped. */
+export async function mutateClip(
+  id: string,
+  patch: { pinned?: boolean; board?: string | null; deleted?: boolean },
+): Promise<StoredClip | null> {
+  const database = await db();
+  const rows = await database.getAllAsync<PayloadRow>(
+    'SELECT payload FROM clips WHERE id = ?',
+    id,
+  );
+  if (rows.length === 0) return null;
+  const clip = JSON.parse(rows[0].payload) as StoredClip;
+  if (patch.pinned !== undefined) clip.pinned = patch.pinned;
+  if (patch.board !== undefined) clip.board = patch.board;
+  if (patch.deleted !== undefined) clip.deleted = patch.deleted;
+  clip.updatedAt = Math.floor(Date.now() / 1000);
+  if (clip.deleted && clip.rev === 0) {
+    await database.runAsync('DELETE FROM clips WHERE id = ?', id);
+    return null;
+  }
+  await database.runAsync(
+    `UPDATE clips SET kind = ?, board = ?, pinned = ?, deleted = ?, createdAt = ?,
+     payload = ?, dirty = 1 WHERE id = ?`,
+    clip.kind,
+    clip.board,
+    clip.pinned ? 1 : 0,
+    clip.deleted ? 1 : 0,
+    clip.createdAt,
+    JSON.stringify(clip),
+    id,
+  );
+  return clip;
+}
+
+const EXTRA_BOARDS_KEY = 'extraBoards';
+
+/** Board names created on this device that no clip carries yet.
+ *  Boards are names on records — an empty board exists only here
+ *  until its first clip, which is also when other devices see it. */
+export async function listExtraBoards(): Promise<string[]> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    EXTRA_BOARDS_KEY,
+  );
+  if (!row) return [];
+  try {
+    const parsed: unknown = JSON.parse(row.value);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function addExtraBoard(name: string): Promise<void> {
+  const existing = await listExtraBoards();
+  if (existing.includes(name)) return;
+  await setMeta(EXTRA_BOARDS_KEY, JSON.stringify([...existing, name]));
 }

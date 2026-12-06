@@ -1,34 +1,59 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  Linking,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BRAND_ACCENT } from '@/components/sign-in';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
+import type { BoardCount } from '@/lib/db';
 import { formatBytes, isHexColor } from '@/lib/format';
 import type { StoredClip } from '@/lib/types';
 
+export interface ClipPatch {
+  pinned?: boolean;
+  board?: string | null;
+  deleted?: boolean;
+}
+
 /**
  * The clip detail view (Design C): full content, the metadata that
- * matters, and Copy — getting a clip back onto this device's
- * clipboard is the point of the companion app. Editing, pinning and
- * board moves arrive with push sync (slice 3).
+ * matters, and the action bar — Copy / Pin / Board / Delete. Slice 3
+ * wired the actions to the store: every change is a local mutation
+ * that the next push carries to the other devices. Delete confirms
+ * inline (first tap arms it, second tap deletes).
  */
 export function ClipDetail({
   clip,
   tokens,
+  boards,
+  onMutate,
   onClose,
 }: {
   clip: StoredClip | null;
   tokens: TokenProvider;
+  boards: BoardCount[];
+  onMutate: (patch: ClipPatch) => Promise<StoredClip | null>;
   onClose: () => void;
 }) {
+  const theme = useTheme();
   const [fetched, setFetched] = useState<{ clipId: string; url: string } | null>(null);
   const [copiedClipId, setCopiedClipId] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [newBoardName, setNewBoardName] = useState('');
 
   const sha = clip?.image?.sha256;
   const ext = clip?.image ? imageExt(clip.image.file) : '';
@@ -49,6 +74,16 @@ export function ClipDetail({
     };
   }, [clipId, sha, ext, tokens]);
 
+  // Arm states belong to one clip only — reset when the clip changes
+  // (the render-time adjustment pattern, not an effect).
+  const [armClipId, setArmClipId] = useState(clipId);
+  if (clipId !== armClipId) {
+    setArmClipId(clipId);
+    setConfirmingDelete(false);
+    setPickerOpen(false);
+    setNewBoardName('');
+  }
+
   if (!clip) return null;
 
   const imageUrl = fetched?.clipId === clip.id ? fetched.url : null;
@@ -61,6 +96,18 @@ export function ClipDetail({
     if (!copyText) return;
     await Clipboard.setStringAsync(copyText);
     setCopiedClipId(clip.id);
+  };
+
+  const chooseBoard = async (board: string | null) => {
+    setPickerOpen(false);
+    setNewBoardName('');
+    await onMutate({ board });
+  };
+
+  const createBoard = async () => {
+    const name = newBoardName.trim();
+    if (!name) return;
+    await chooseBoard(name);
   };
 
   const swatch = clip.kind === 'color' && clip.text && isHexColor(clip.text) ? clip.text.trim() : null;
@@ -129,17 +176,54 @@ export function ClipDetail({
               {clip.sourceApp ? <MetaRow label="From" value={clip.sourceApp} /> : null}
               {clip.board ? <MetaRow label="Board" value={clip.board} /> : null}
               {clip.pinned ? <MetaRow label="Pinned" value="Yes" /> : null}
+              {clip.kind === 'link' && clip.text ? (
+                <Pressable onPress={() => Linking.openURL(clip.text!)} hitSlop={8}>
+                  <ThemedText type="linkPrimary">Open link</ThemedText>
+                </Pressable>
+              ) : null}
             </View>
           </ScrollView>
 
+          {pickerOpen ? (
+            <View style={styles.picker}>
+              <ThemedText type="smallBold" themeColor="textSecondary">
+                MOVE TO BOARD
+              </ThemedText>
+              <BoardRow
+                label="No board"
+                selected={clip.board === null}
+                onPress={() => chooseBoard(null)}
+              />
+              {boards.map((b) => (
+                <BoardRow
+                  key={b.name}
+                  label={b.name}
+                  selected={clip.board === b.name}
+                  onPress={() => chooseBoard(b.name)}
+                />
+              ))}
+              <View style={styles.newBoardRow}>
+                <TextInput
+                  value={newBoardName}
+                  onChangeText={setNewBoardName}
+                  placeholder="New board name"
+                  placeholderTextColor={theme.textSecondary}
+                  style={[styles.newBoardInput, { color: theme.text }]}
+                  returnKeyType="done"
+                  onSubmitEditing={createBoard}
+                />
+                <Pressable
+                  onPress={createBoard}
+                  style={({ pressed }) => [styles.newBoardButton, pressed && styles.pressed]}>
+                  <ThemedText type="smallBold" style={styles.primaryButtonText}>
+                    Add
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           <View style={styles.actions}>
-            {clip.kind === 'link' && clip.text ? (
-              <Pressable
-                onPress={() => Linking.openURL(clip.text!)}
-                style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
-                <ThemedText type="smallBold">Open link</ThemedText>
-              </Pressable>
-            ) : null}
             {copyText ? (
               <Pressable
                 onPress={copy}
@@ -149,10 +233,61 @@ export function ClipDetail({
                 </ThemedText>
               </Pressable>
             ) : null}
+            <Pressable
+              onPress={() => onMutate({ pinned: !clip.pinned })}
+              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+              <ThemedText type="smallBold">{clip.pinned ? 'Unpin' : 'Pin'}</ThemedText>
+            </Pressable>
+            <Pressable
+              onPress={() => setPickerOpen((open) => !open)}
+              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+              <ThemedText type="smallBold">Board</ThemedText>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                if (confirmingDelete) {
+                  void onMutate({ deleted: true });
+                } else {
+                  setConfirmingDelete(true);
+                }
+              }}
+              style={({ pressed }) => [
+                confirmingDelete ? styles.deleteArmedButton : styles.secondaryButton,
+                pressed && styles.pressed,
+              ]}>
+              <ThemedText
+                type="smallBold"
+                style={confirmingDelete ? styles.primaryButtonText : styles.deleteLabel}>
+                {confirmingDelete ? 'Confirm delete' : 'Delete'}
+              </ThemedText>
+            </Pressable>
           </View>
         </SafeAreaView>
       </ThemedView>
     </Modal>
+  );
+}
+
+function BoardRow({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={styles.boardRow}>
+      <ThemedText type="small" style={styles.boardRowLabel}>
+        {label}
+      </ThemedText>
+      {selected ? (
+        <ThemedText type="smallBold" style={styles.boardRowCheck}>
+          ✓
+        </ThemedText>
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -192,6 +327,35 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', gap: Spacing.three },
   metaLabel: { width: 64 },
   metaValue: { flex: 1 },
+  picker: {
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+  },
+  boardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: Spacing.two,
+  },
+  boardRowLabel: { flex: 1 },
+  boardRowCheck: { color: BRAND_ACCENT },
+  newBoardRow: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center' },
+  newBoardInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#88888855',
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
+  newBoardButton: {
+    backgroundColor: BRAND_ACCENT,
+    borderRadius: 10,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
   actions: {
     flexDirection: 'row',
     gap: Spacing.two,
@@ -212,6 +376,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#88888855',
+  },
+  deleteLabel: { color: '#C0392B' },
+  deleteArmedButton: {
+    flex: 1,
+    backgroundColor: '#C0392B',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
   },
   pressed: { opacity: 0.75 },
 });
