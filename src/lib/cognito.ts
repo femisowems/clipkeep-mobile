@@ -1,4 +1,11 @@
-import { CLIENT_ID, IDP_ENDPOINT, REVOKE_ENDPOINT, TOKEN_ENDPOINT } from './config';
+import {
+  AUTHORIZE_ENDPOINT,
+  CLIENT_ID,
+  IDP_ENDPOINT,
+  REDIRECT_URI,
+  REVOKE_ENDPOINT,
+  TOKEN_ENDPOINT,
+} from './config';
 
 /**
  * Native Cognito auth over the IDP API — the exact protocol the Mac
@@ -204,4 +211,102 @@ export async function revokeRefreshToken(refreshToken: string): Promise<void> {
  *  and should be refreshed before use. */
 export function accessTokenStale(bundle: TokenBundle, skewMs = 60_000): boolean {
   return Date.now() + skewMs >= bundle.expiresAt;
+}
+
+// MARK: - Google sign-in (hosted UI, authorization code + PKCE)
+
+function base64UrlEncode(data: string): string {
+  // digestStringAsync returns standard base64; the OAuth layer
+  // wants the URL-safe alphabet without padding.
+  return data.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlEncodeBytes(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return base64UrlEncode(btoa(binary));
+}
+
+function base64UrlDecode(segment: string): string {
+  const base64 = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  return atob(padded);
+}
+
+/** A PKCE pair: the verifier stays on the device; only its SHA-256
+ *  challenge travels in the authorize URL. */
+export async function createPkcePair(): Promise<{ verifier: string; challenge: string }> {
+  const { getRandomBytesAsync, digestStringAsync, CryptoDigestAlgorithm, CryptoEncoding } =
+    await import('expo-crypto');
+  const verifier = base64UrlEncodeBytes(await getRandomBytesAsync(32));
+  const digest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, verifier, {
+    encoding: CryptoEncoding.BASE64,
+  });
+  return { verifier, challenge: base64UrlEncode(digest) };
+}
+
+/** The hosted-UI authorize URL that goes straight to Google — the
+ *  pool's federated identity for femi.sowems@gmail.com. */
+export function googleAuthorizeUrl(challenge: string): string {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: CLIENT_ID,
+    redirect_uri: REDIRECT_URI,
+    identity_provider: 'Google',
+    scope: 'openid email profile',
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+  });
+  return `${AUTHORIZE_ENDPOINT}?${params.toString()}`;
+}
+
+/** The account email from an ID token's claims (the token endpoint
+ *  response carries no email field of its own). */
+function emailFromIdToken(idToken: string): string {
+  try {
+    const payload = JSON.parse(base64UrlDecode(idToken.split('.')[1])) as { email?: string };
+    if (payload.email) return payload.email;
+  } catch {
+    // Fall through to the generic failure below.
+  }
+  throw new AuthError('Unknown', cognitoErrorMessage('Unknown'));
+}
+
+/** Exchange an authorization code for the token bundle. Refresh
+ *  afterwards is the same token-endpoint path as email sign-in. */
+export async function exchangeAuthCode(code: string, verifier: string): Promise<TokenBundle> {
+  const form = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: CLIENT_ID,
+    code,
+    redirect_uri: REDIRECT_URI,
+    code_verifier: verifier,
+  });
+  let res: Response;
+  try {
+    res = await fetch(TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    });
+  } catch {
+    throw new AuthError('NetworkError', cognitoErrorMessage('NetworkError'));
+  }
+  const json = (await res.json().catch(() => ({}))) as {
+    access_token?: string;
+    id_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    error?: string;
+  };
+  if (!res.ok || !json.access_token || !json.id_token || !json.refresh_token || !json.expires_in) {
+    throw new AuthError('Unknown', cognitoErrorMessage('Unknown'));
+  }
+  return {
+    accessToken: json.access_token,
+    idToken: json.id_token,
+    refreshToken: json.refresh_token,
+    expiresAt: Date.now() + json.expires_in * 1000,
+    email: emailFromIdToken(json.id_token),
+  };
 }
