@@ -171,3 +171,76 @@ export async function captureSharedText(raw: string): Promise<CaptureResult> {
     return { status: 'failed', message: "Couldn't save what was shared. Try again." };
   }
 }
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = bytes[i + 1] ?? 0;
+    const c = bytes[i + 2] ?? 0;
+    out += chars[a >> 2];
+    out += chars[((a & 3) << 4) | (b >> 4)];
+    out += i + 1 < bytes.length ? chars[((b & 15) << 2) | (c >> 6)] : '=';
+    out += i + 2 < bytes.length ? chars[c & 63] : '=';
+  }
+  return out;
+}
+
+// The extensions the push pass can presign (its content-type map) —
+// a shared image outside this set can't be uploaded, so it is
+// refused here rather than stored as a clip that never syncs.
+const IMAGE_EXT_BY_MIME: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heic',
+  'image/tiff': 'tiff',
+};
+
+export interface SharedImageFile {
+  path: string;
+  mimeType?: string | null;
+  fileName?: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+/** A share-sheet image file: read the bytes, store them
+ *  content-addressed exactly like a clipboard image (same digest
+ *  convention, so the same picture dedupes across both paths),
+ *  and save the record through the normal capture funnel. */
+export async function captureSharedImage(shared: SharedImageFile): Promise<CaptureResult> {
+  try {
+    const ext = IMAGE_EXT_BY_MIME[(shared.mimeType ?? '').toLowerCase()];
+    if (!ext) {
+      return { status: 'failed', message: "That shared file isn't an image ClipKeep can store." };
+    }
+    const bytes = await new File(shared.path).bytes();
+    if (bytes.length === 0) return { status: 'empty' };
+    const sha256 = await digestStringAsync(CryptoDigestAlgorithm.SHA256, bytesToBase64(bytes), {
+      encoding: CryptoEncoding.BASE64,
+    });
+    const file = localImageFile(sha256, ext);
+    if (!file.exists) {
+      imagesDir().create({ idempotent: true, intermediates: true });
+      file.create({ overwrite: true });
+      file.write(bytes);
+    }
+    const record: ClipRecord = {
+      ...(await baseRecord('image')),
+      image: {
+        file: `phone-${sha256.slice(0, 8)}.${ext}`,
+        sha256,
+        width: shared.width ?? undefined,
+        height: shared.height ?? undefined,
+      },
+    };
+    return await saveRecord(record);
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    return { status: 'failed', message: `Couldn't save the shared image. ${detail.slice(0, 120)}` };
+  }
+}

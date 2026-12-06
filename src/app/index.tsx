@@ -20,7 +20,7 @@ import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
-import { captureClipboard, captureSharedText } from '@/lib/capture';
+import { captureClipboard, captureSharedImage, captureSharedText } from '@/lib/capture';
 import {
   addExtraBoard,
   countPendingPush,
@@ -166,15 +166,30 @@ export default function GalleryScreen() {
     shareHandled.current = true;
     (async () => {
       const shared = shareIntent.webUrl ?? shareIntent.text ?? null;
+      const sharedImage = shared
+        ? null
+        : (shareIntent.files?.find((f) => (f.mimeType ?? '').startsWith('image/')) ?? null);
       resetShareIntent();
-      if (!shared) return;
-      const result = await captureSharedText(shared);
-      if (result.status === 'saved') {
-        await reload();
-        const ok = await doSync();
-        setNote(ok ? 'Shared clip saved and synced ✓' : 'Shared clip saved on this phone.');
-      } else if (result.status === 'duplicate') {
-        setNote("That shared clip is already your newest clip.");
+      if (shared) {
+        const result = await captureSharedText(shared);
+        if (result.status === 'saved') {
+          await reload();
+          const ok = await doSync();
+          setNote(ok ? 'Shared clip saved and synced ✓' : 'Shared clip saved on this phone.');
+        } else if (result.status === 'duplicate') {
+          setNote("That shared clip is already your newest clip.");
+        }
+      } else if (sharedImage) {
+        const result = await captureSharedImage(sharedImage);
+        if (result.status === 'saved') {
+          await reload();
+          const ok = await doSync();
+          setNote(ok ? 'Shared image saved and synced ✓' : 'Shared image saved on this phone.');
+        } else if (result.status === 'duplicate') {
+          setNote("That shared image is already your newest clip.");
+        } else if (result.status === 'failed') {
+          setNote(result.message);
+        }
       }
     })();
   }, [hasShareIntent, shareIntent, resetShareIntent, reload, doSync]);
