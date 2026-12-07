@@ -78,7 +78,12 @@ export default function SettingsScreen() {
       const parts: string[] = [];
       if (push.pushed > 0) parts.push(`${push.pushed} sent up`);
       if (changed > 0) parts.push(`${changed} update${changed === 1 ? '' : 's'} applied`);
-      setNote(parts.length > 0 ? `Synced — ${parts.join(', ')}.` : 'Already up to date.');
+      if (push.failed > 0) parts.push(`${push.failed} item${push.failed === 1 ? '' : 's'} couldn't sync`);
+      setNote(
+        parts.length > 0
+          ? `${push.pushed > 0 || changed > 0 ? 'Synced — ' : ''}${parts.join(', ')}.`
+          : 'Already up to date.',
+      );
     } catch {
       setNote('Sync failed. Check your connection and try again.');
     } finally {
