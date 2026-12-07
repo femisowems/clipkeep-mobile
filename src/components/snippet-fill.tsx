@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BRAND_ACCENT } from '@/components/sign-in';
@@ -8,15 +8,21 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
+import { getSnippetAnswers, getSnippetName, saveSnippetAnswers } from '@/lib/db';
+import { askedPlaceholders, autoValues, resolveSnippetSegments } from '@/lib/snippets';
 import type { StoredClip } from '@/lib/types';
 
 /**
  * The snippet fill-in sheet (roadmap #8): one labelled field per
  * ASKED placeholder, the AUTO placeholders ({date}, {time},
- * {clipboard}) already substituted in the live preview below.
- * Confirming copies the finished text — the same "Copied ✓"
- * confirmation the detail view uses. A snippet with no asked
+ * {clipboard} — and {myName} once a name is set in Settings)
+ * already substituted in the live preview below. A field opens
+ * prefilled with the answer last used for this snippet, else
+ * the placeholder's {name:default}, else blank; a placeholder
+ * with neither stays literal in the output and shows amber in
+ * the preview. Confirming copies the finished text — the same
+ * "Copied ✓" confirmation the detail view uses — and remembers
+ * the answers used, on this phone only. A snippet with no asked
  * placeholders never opens this sheet; the detail copies it
  * resolved, instantly.
  */
@@ -30,9 +36,11 @@ export function SnippetFill({
   const theme = useTheme();
   const [values, setValues] = useState<Record<string, string>>({});
   const [clipboardText, setClipboardText] = useState('');
+  const [myName, setMyName] = useState('');
   const [copied, setCopied] = useState(false);
 
   const clipId = clip?.id;
+  const clipText = clip?.text;
 
   // Field state belongs to one clip only — reset when the clip
   // changes (the render-time adjustment pattern, as in the
@@ -43,6 +51,7 @@ export function SnippetFill({
     setValues({});
     setCopied(false);
     setClipboardText('');
+    setMyName('');
   }
 
   // The {clipboard} auto value is whatever is on the clipboard
@@ -63,13 +72,54 @@ export function SnippetFill({
     };
   }, [clipId]);
 
+  // The profile name (Settings) decides whether {myName} asks
+  // or fills itself, and the remembered answers prefill the
+  // fields — remembered first, then the placeholder's default.
+  useEffect(() => {
+    if (!clipId || !clipText) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [answers, name] = await Promise.all([getSnippetAnswers(clipId), getSnippetName()]);
+        if (cancelled) return;
+        setMyName(name);
+        const initial: Record<string, string> = {};
+        for (const p of askedPlaceholders(clipText, name || undefined)) {
+          const remembered = answers[p.name];
+          if (remembered) initial[p.name] = remembered;
+          else if (p.def !== undefined) initial[p.name] = p.def;
+        }
+        setValues(initial);
+      } catch {
+        // No stored memory — fields open blank, defaults aside.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [clipId, clipText]);
+
   if (!clip || !clip.text) return null;
 
-  const asked = askedPlaceholders(clip.text);
-  const finished = resolveSnippet(clip.text, values, autoValues(clipboardText));
+  const asked = askedPlaceholders(clip.text, myName || undefined);
+  const autos = autoValues(clipboardText, new Date(), myName || undefined);
+  const segments = resolveSnippetSegments(clip.text, values, autos);
+  const finished = segments.map((s) => s.text).join('');
 
   const copy = async () => {
     await Clipboard.setStringAsync(finished);
+    // Remember the answers this copy used — the non-empty field
+    // values — so the next fill-in opens with them in place.
+    try {
+      const used: Record<string, string> = {};
+      for (const p of asked) {
+        const v = values[p.name];
+        if (v !== undefined && v !== '') used[p.name] = v;
+      }
+      await saveSnippetAnswers(clip.id, used);
+    } catch {
+      // Memory is best-effort; the copy already happened.
+    }
     setCopied(true);
   };
 
@@ -85,18 +135,18 @@ export function SnippetFill({
           </View>
 
           <ScrollView contentContainerStyle={styles.content}>
-            {asked.map((name, index) => (
-              <View key={name} style={styles.field}>
+            {asked.map((p, index) => (
+              <View key={p.name} style={styles.field}>
                 <ThemedText type="smallBold" themeColor="textSecondary">
-                  {name.toUpperCase()}
+                  {p.name.toUpperCase()}
                 </ThemedText>
                 <TextInput
-                  value={values[name] ?? ''}
+                  value={values[p.name] ?? ''}
                   onChangeText={(text) => {
                     setCopied(false);
-                    setValues((prev) => ({ ...prev, [name]: text }));
+                    setValues((prev) => ({ ...prev, [p.name]: text }));
                   }}
-                  placeholder={`{${name}}`}
+                  placeholder={p.def ?? `{${p.name}}`}
                   placeholderTextColor={theme.textSecondary}
                   style={[styles.input, { color: theme.text }]}
                   autoFocus={index === 0}
@@ -111,12 +161,20 @@ export function SnippetFill({
               </ThemedText>
               <ThemedView type="backgroundElement" style={styles.preview}>
                 <ThemedText selectable style={styles.previewText}>
-                  {finished}
+                  {segments.map((segment, i) =>
+                    segment.literal ? (
+                      <Text key={i} style={styles.literalText}>
+                        {segment.text}
+                      </Text>
+                    ) : (
+                      segment.text
+                    ),
+                  )}
                 </ThemedText>
               </ThemedView>
               <ThemedText type="small" themeColor="textSecondary">
-                {'{date}'}, {'{time}'} and {'{clipboard}'} fill themselves — anything still in
-                braces is waiting on a field above.
+                {'{date}'}, {'{time}'} and {'{clipboard}'} fill themselves — anything in amber is
+                still waiting on a field above.
               </ThemedText>
             </View>
           </ScrollView>
@@ -158,6 +216,7 @@ const styles = StyleSheet.create({
   },
   preview: { borderRadius: 12, padding: Spacing.three },
   previewText: { fontSize: 15, lineHeight: 22 },
+  literalText: { color: '#D97706', fontWeight: '700' },
   actions: { padding: Spacing.three },
   primaryButton: {
     backgroundColor: BRAND_ACCENT,

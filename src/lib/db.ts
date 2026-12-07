@@ -340,3 +340,71 @@ export async function addExtraBoard(name: string): Promise<void> {
   if (existing.includes(name)) return;
   await setMeta(EXTRA_BOARDS_KEY, JSON.stringify([...existing, name]));
 }
+
+// MARK: - Snippet fill-in memory + profile name (local only)
+
+const SNIPPET_ANSWERS_KEY = 'snippetAnswers';
+const SNIPPET_NAME_KEY = 'snippetName';
+
+type SnippetAnswerMap = Record<string, Record<string, string>>;
+
+async function readSnippetAnswerMap(): Promise<SnippetAnswerMap> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    SNIPPET_ANSWERS_KEY,
+  );
+  if (!row) return {};
+  try {
+    const parsed: unknown = JSON.parse(row.value);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    const out: SnippetAnswerMap = {};
+    for (const [clipId, answers] of Object.entries(parsed)) {
+      if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) continue;
+      const clean: Record<string, string> = {};
+      for (const [name, value] of Object.entries(answers)) {
+        if (typeof value === 'string') clean[name] = value;
+      }
+      out[clipId] = clean;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** The answers last used for one snippet's placeholders, by
+ *  placeholder name. Deliberately local-only: they are typing
+ *  memory for this phone's fill-in sheet, not clip data, so
+ *  they never enter the sync record. */
+export async function getSnippetAnswers(clipId: string): Promise<Record<string, string>> {
+  const all = await readSnippetAnswerMap();
+  return all[clipId] ?? {};
+}
+
+/** Merge answers into one snippet's remembered set (later
+ *  values win per placeholder). */
+export async function saveSnippetAnswers(
+  clipId: string,
+  answers: Record<string, string>,
+): Promise<void> {
+  if (Object.keys(answers).length === 0) return;
+  const all = await readSnippetAnswerMap();
+  all[clipId] = { ...(all[clipId] ?? {}), ...answers };
+  await setMeta(SNIPPET_ANSWERS_KEY, JSON.stringify(all));
+}
+
+/** The profile name behind the {myName} snippet placeholder,
+ *  '' when none is set. Local-only, like the fill-in memory. */
+export async function getSnippetName(): Promise<string> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    SNIPPET_NAME_KEY,
+  );
+  return row?.value ?? '';
+}
+
+export async function setSnippetName(name: string): Promise<void> {
+  await setMeta(SNIPPET_NAME_KEY, name);
+}
