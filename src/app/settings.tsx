@@ -1,3 +1,5 @@
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +10,25 @@ import { BottomTabInset, Spacing } from '@/constants/theme';
 import { pullAll, pushPending } from '@/lib/api';
 import { countClips, countPendingPush, getLastRev } from '@/lib/db';
 import { useSession } from '@/lib/session';
+
+/**
+ * Which build is actually running. The app version only changes
+ * with a full store/EAS build; over-the-air updates keep the
+ * version and change the update id + date instead — so the update
+ * line is the proof an OTA arrived. Both describe the running
+ * bundle, which only changes on relaunch, so module scope is fine.
+ */
+const APP_VERSION = Constants.expoConfig?.version ?? '—';
+const UPDATE_LINE = ((): string => {
+  if (Updates.isEmbeddedLaunch || !Updates.updateId) {
+    return 'Built-in bundle — no over-the-air update applied yet.';
+  }
+  const d = Updates.createdAt;
+  const when = d
+    ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    : '';
+  return `Update ${Updates.updateId.slice(0, 8)}${when ? ` · ${when}` : ''}`;
+})();
 
 /**
  * Settings: who is signed in, what the local store holds, a manual
@@ -112,6 +133,19 @@ export default function SettingsScreen() {
                 <ThemedText type="smallBold">Sync now</ThemedText>
               )}
             </Pressable>
+          </View>
+
+          <View style={styles.section}>
+            <ThemedText type="smallBold" themeColor="textSecondary">
+              APP
+            </ThemedText>
+            <ThemedText type="small">
+              Version {APP_VERSION}
+              {Updates.channel ? ` · ${Updates.channel} channel` : ''}
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {UPDATE_LINE}
+            </ThemedText>
           </View>
 
           <Pressable
