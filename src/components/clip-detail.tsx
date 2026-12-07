@@ -21,7 +21,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
-import type { BoardCount } from '@/lib/db';
+import { getSnippetName, type BoardCount } from '@/lib/db';
 import { formatBytes, isHexColor } from '@/lib/format';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
 import type { StoredClip } from '@/lib/types';
@@ -67,6 +67,7 @@ export function ClipDetail({
   const [fillOpen, setFillOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
+  const [snippetName, setSnippetName] = useState('');
 
   const sha = clip?.image?.sha256;
   const ext = clip?.image ? imageExt(clip.image.file) : '';
@@ -121,6 +122,24 @@ export function ClipDetail({
     };
   }, [clipId, sha, ext, tokens, localUri]);
 
+  // The profile name (Settings) decides whether {myName} makes
+  // a snippet ask a question or resolve instantly — read it per
+  // clip so the primary action's label matches the sheet.
+  useEffect(() => {
+    if (!clipId) return;
+    let cancelled = false;
+    getSnippetName()
+      .then((name) => {
+        if (!cancelled) setSnippetName(name);
+      })
+      .catch(() => {
+        // No stored name — {myName} asks, as before.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clipId]);
+
   // Arm states belong to one clip only — reset when the clip changes
   // (the render-time adjustment pattern, not an effect).
   const [armClipId, setArmClipId] = useState(clipId);
@@ -151,7 +170,7 @@ export function ClipDetail({
   // the template in instead of copying it raw.
   const isSnippetClip =
     clip.isSnippet === true && (clip.kind === 'text' || clip.kind === 'link') && !!clip.text;
-  const snippetAsked = isSnippetClip ? askedPlaceholders(clip.text!) : [];
+  const snippetAsked = isSnippetClip ? askedPlaceholders(clip.text!, snippetName || undefined) : [];
 
   const useSnippet = async () => {
     if (!clip.text) return;
@@ -168,7 +187,9 @@ export function ClipDetail({
     } catch {
       // No readable clipboard text — {clipboard} resolves empty.
     }
-    await Clipboard.setStringAsync(resolveSnippet(clip.text, {}, autoValues(current)));
+    await Clipboard.setStringAsync(
+      resolveSnippet(clip.text, {}, autoValues(current, new Date(), snippetName || undefined)),
+    );
     setCopiedClipId(clip.id);
   };
 

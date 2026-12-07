@@ -1,14 +1,23 @@
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
-import { countClips, countPendingPush, getLastRev } from '@/lib/db';
+import { countClips, countPendingPush, getLastRev, getSnippetName, setSnippetName } from '@/lib/db';
 import { useSession } from '@/lib/session';
 
 /**
@@ -32,16 +41,19 @@ const UPDATE_LINE = ((): string => {
 
 /**
  * Settings: who is signed in, what the local store holds, a manual
- * sync, and sign-out. (Design C's fuller settings — retention,
+ * sync, the {myName} profile name for snippets, and sign-out.
+ * (Design C's fuller settings — retention,
  * capture options — arrive with the slices that need them.)
  */
 export default function SettingsScreen() {
   const { email, signOut, tokens } = useSession();
+  const theme = useTheme();
   const [clipCount, setClipCount] = useState<number | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [lastRev, setLastRev] = useState<number | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [snippetName, setSnippetNameState] = useState('');
 
   const reloadStats = useCallback(async () => {
     const [count, rev, pending] = await Promise.all([countClips(), getLastRev(), countPendingPush()]);
@@ -53,20 +65,26 @@ export default function SettingsScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [count, rev, pending] = await Promise.all([
+      const [count, rev, pending, name] = await Promise.all([
         countClips(),
         getLastRev(),
         countPendingPush(),
+        getSnippetName(),
       ]);
       if (cancelled) return;
       setClipCount(count);
       setLastRev(rev);
       setPendingCount(pending);
+      setSnippetNameState(name);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const saveSnippetName = () => {
+    void setSnippetName(snippetName.trim());
+  };
 
   const syncNow = async () => {
     setSyncing(true);
@@ -142,6 +160,27 @@ export default function SettingsScreen() {
 
           <View style={styles.section}>
             <ThemedText type="smallBold" themeColor="textSecondary">
+              SNIPPETS
+            </ThemedText>
+            <TextInput
+              value={snippetName}
+              onChangeText={setSnippetNameState}
+              onBlur={saveSnippetName}
+              onSubmitEditing={saveSnippetName}
+              placeholder="Your name"
+              placeholderTextColor={theme.textSecondary}
+              style={[styles.input, { color: theme.text }]}
+              autoCapitalize="words"
+              autoCorrect={false}
+              returnKeyType="done"
+            />
+            <ThemedText type="small" themeColor="textSecondary">
+              Fills {'{myName}'} in your snippets automatically. Kept on this phone only.
+            </ThemedText>
+          </View>
+
+          <View style={styles.section}>
+            <ThemedText type="smallBold" themeColor="textSecondary">
               APP
             </ThemedText>
             <ThemedText type="small">
@@ -175,6 +214,14 @@ const styles = StyleSheet.create({
     paddingBottom: BottomTabInset + Spacing.three,
   },
   section: { gap: Spacing.two },
+  input: {
+    borderWidth: 1,
+    borderColor: '#88888855',
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
   secondaryButton: {
     borderRadius: 12,
     paddingVertical: 12,

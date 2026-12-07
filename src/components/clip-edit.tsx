@@ -28,7 +28,8 @@ import type { StoredClip } from '@/lib/types';
  * For a snippet, a chip row above the field inserts the standard
  * placeholders at the cursor — {date}, {time}, {clipboard},
  * {myName} — plus a Custom insert for any other {word} that
- * matches the placeholder grammar.
+ * matches the placeholder grammar, with an optional default
+ * ({word:default}) the fill-in falls back to when left blank.
  */
 
 const PLACEHOLDER_WORD_RE = /^[A-Za-z0-9_]+$/;
@@ -48,6 +49,7 @@ export function ClipEdit({
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [customOpen, setCustomOpen] = useState(false);
   const [customWord, setCustomWord] = useState('');
+  const [customDefault, setCustomDefault] = useState('');
   const [customError, setCustomError] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -63,6 +65,7 @@ export function ClipEdit({
     setSelection({ start: 0, end: 0 });
     setCustomOpen(false);
     setCustomWord('');
+    setCustomDefault('');
     setCustomError(false);
     setSaving(false);
   }
@@ -84,13 +87,18 @@ export function ClipEdit({
 
   const insertCustom = () => {
     const word = customWord.trim();
-    if (!PLACEHOLDER_WORD_RE.test(word)) {
+    const def = customDefault.trim();
+    // The word follows the placeholder grammar; a default may
+    // hold spaces (and further colons) but never braces — the
+    // engine's grammar can't read them back.
+    if (!PLACEHOLDER_WORD_RE.test(word) || def.includes('{') || def.includes('}')) {
       setCustomError(true);
       return;
     }
-    insertAtCursor(`{${word}}`);
+    insertAtCursor(def ? `{${word}:${def}}` : `{${word}}`);
     setCustomOpen(false);
     setCustomWord('');
+    setCustomDefault('');
     setCustomError(false);
   };
 
@@ -171,8 +179,7 @@ export function ClipEdit({
                         style={[styles.customInput, { color: theme.text }]}
                         autoCapitalize="none"
                         autoCorrect={false}
-                        returnKeyType="done"
-                        onSubmitEditing={insertCustom}
+                        returnKeyType="next"
                       />
                       <Pressable
                         onPress={insertCustom}
@@ -182,9 +189,24 @@ export function ClipEdit({
                         </ThemedText>
                       </Pressable>
                     </View>
+                    <TextInput
+                      value={customDefault}
+                      onChangeText={(text) => {
+                        setCustomDefault(text);
+                        setCustomError(false);
+                      }}
+                      placeholder="Default if left blank (optional)"
+                      placeholderTextColor={theme.textSecondary}
+                      style={[styles.customInput, { color: theme.text }]}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      returnKeyType="done"
+                      onSubmitEditing={insertCustom}
+                    />
                     {customError ? (
                       <ThemedText type="small" style={styles.errorText}>
-                        Letters, digits and underscores only — no spaces or braces.
+                        Word: letters, digits and underscores only. Default: anything except
+                        braces.
                       </ThemedText>
                     ) : null}
                   </View>
