@@ -3,14 +3,16 @@
  * no React, no I/O. Callers supply the values that need the
  * outside world (the clipboard text, the current time).
  *
- * A placeholder is `{word}` — a letter followed by letters,
- * digits or underscores, in braces. Three names fill themselves
- * (AUTO): {date}, {time}, {clipboard}. Every other name is an
- * ASKED placeholder the user types a value for at use time —
- * {myName} included, until a profile-name setting exists.
+ * A placeholder is `{word}` — one or more letters, digits or
+ * underscores in braces; digit-leading names like {9lives}
+ * count (same grammar as the Mac engine). Three names fill
+ * themselves (AUTO): {date}, {time}, {clipboard}. Every other
+ * name is an ASKED placeholder the user types a value for at
+ * use time — {myName} included, until a profile-name setting
+ * exists.
  */
 
-const PLACEHOLDER_RE = /\{([A-Za-z][A-Za-z0-9_]*)\}/g;
+const PLACEHOLDER_RE = /\{([A-Za-z0-9_]+)\}/g;
 
 const AUTO_NAMES: ReadonlySet<string> = new Set(['date', 'time', 'clipboard']);
 
