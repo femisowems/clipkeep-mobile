@@ -27,6 +27,12 @@ import {
 } from './cognito';
 import { REDIRECT_URI } from './config';
 import { wipeLocalStore } from './db';
+import {
+  setPendingGoogleVerifier,
+  stashGoogleAuthCode,
+  subscribeGoogleAuthPending,
+  takePendingGoogleAuth,
+} from './google-auth-pending';
 
 // Completes a pending hosted-UI redirect on web / app resume.
 WebBrowser.maybeCompleteAuthSession();
@@ -52,9 +58,10 @@ interface SessionContextValue {
   completeEmailOtp: (code: string) => Promise<void>;
   /** Abandon a half-finished sign-in. */
   cancelEmailOtp: () => void;
-  /** Google sign-in via the hosted UI (code + PKCE in a web auth
-   *  session). Throws AuthError code 'Cancelled' when the user
-   *  backs out — callers treat that as silent. */
+  /** Google sign-in via the hosted UI (code + PKCE). The redirect
+   *  returns either through the web auth session or as a system
+   *  deep link; both complete through the same drain, and a user
+   *  backing out simply never completes — nothing throws for it. */
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   /** The API layer's token source (stable identity). */
@@ -130,19 +137,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const pendingOtpRef = useRef<{ email: string; session: string } | null>(null);
   const refreshInFlightRef = useRef<Promise<TokenBundle> | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    restore().then((bundle) => {
-      if (cancelled) return;
-      bundleRef.current = bundle;
-      setEmail(bundle?.email ?? null);
-      setStatus(bundle ? 'signedIn' : 'signedOut');
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const adopt = useCallback(async (bundle: TokenBundle) => {
     bundleRef.current = bundle;
     setEmail(bundle.email);
@@ -157,6 +151,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStatus('signedOut');
     await persist(null);
   }, []);
+
+  /**
+   * Complete a Google sign-in once both halves of the handoff are
+   * in: the PKCE verifier (set when the flow starts) and the code
+   * (delivered by the auth session result or the deep link). A
+   * stale or rejected code just stays signed out — the user can
+   * retry for a fresh one.
+   */
+  const drainGoogleAuth = useCallback(async () => {
+    const pending = takePendingGoogleAuth();
+    if (!pending) return;
+    try {
+      const bundle = await exchangeAuthCode(pending.code, pending.verifier);
+      await adopt(bundle);
+    } catch {
+      // Stale or rejected code: stay signed out.
+    }
+  }, [adopt]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeGoogleAuthPending(() => {
+      void drainGoogleAuth();
+    });
+    return unsubscribe;
+  }, [drainGoogleAuth]);
+
+  useEffect(() => {
+    let cancelled = false;
+    restore().then((bundle) => {
+      if (cancelled) return;
+      bundleRef.current = bundle;
+      setEmail(bundle?.email ?? null);
+      setStatus(bundle ? 'signedIn' : 'signedOut');
+      // Cold start from the Google redirect link: the code may
+      // already be stashed (see +native-intent) — drain it now.
+      void drainGoogleAuth();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [drainGoogleAuth]);
 
   const refreshNow = useCallback(async (): Promise<TokenBundle> => {
     const current = bundleRef.current;
@@ -229,24 +264,29 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signInWithGoogle = useCallback(async () => {
     const { verifier, challenge } = await createPkcePair();
+    setPendingGoogleVerifier(verifier);
     const result = await WebBrowser.openAuthSessionAsync(
       googleAuthorizeUrl(challenge),
       REDIRECT_URI,
     );
-    if (result.type !== 'success') {
-      throw new AuthError('Cancelled', 'Google sign-in was cancelled.');
+    if (result.type === 'success') {
+      const query = result.url.split('?')[1] ?? '';
+      const code = new URLSearchParams(query.split('#')[0]).get('code');
+      if (!code) {
+        throw new AuthError(
+          'Unknown',
+          'Something went wrong talking to ClipKeep Cloud. Check your connection and try again.',
+        );
+      }
+      // Completes through the same drain as the deep-link path.
+      stashGoogleAuthCode(code);
     }
-    const query = result.url.split('?')[1] ?? '';
-    const code = new URLSearchParams(query.split('#')[0]).get('code');
-    if (!code) {
-      throw new AuthError(
-        'Unknown',
-        'Something went wrong talking to ClipKeep Cloud. Check your connection and try again.',
-      );
-    }
-    const bundle = await exchangeAuthCode(code, verifier);
-    await adopt(bundle);
-  }, [adopt]);
+    // 'cancel' / 'dismiss': on Android the redirect may still be
+    // arriving as a system deep link (see +native-intent) — the
+    // pending verifier stays in place for it, and the subscription
+    // completes the sign-in when the code lands. A genuine cancel
+    // simply never completes.
+  }, []);
 
   const signOut = useCallback(async () => {
     const current = bundleRef.current;
