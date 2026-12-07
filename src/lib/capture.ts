@@ -79,9 +79,16 @@ function imagesDir(): Directory {
   return new Directory(Paths.document, 'clipkeep-images');
 }
 
-/** Where a captured image's bytes live on this device. */
+/** Where a captured image's bytes live on this device. The
+ *  digest is base64 (the sync record's convention) and can
+ *  contain '/' — a path separator — so the on-disk name swaps
+ *  it for '_'. ('+' and '=' are legal filename characters and
+ *  stay.) Every read and write goes through here, so the
+ *  mapping is consistent; a digest containing '/' could never
+ *  be written before this fix (File.create failed with
+ *  ENOENT), so no saved file is orphaned by the rename. */
 export function localImageFile(sha256: string, ext: string): File {
-  return new File(imagesDir(), `${sha256}.${ext}`);
+  return new File(imagesDir(), `${sha256.replace(/\//g, '_')}.${ext}`);
 }
 
 async function recordFromClipboardImage(): Promise<ClipRecord | null> {
