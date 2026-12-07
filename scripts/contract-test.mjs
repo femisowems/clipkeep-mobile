@@ -45,6 +45,7 @@ function isClipRecord(c) {
   if (!schema.kinds.includes(c.kind)) return false;
   if (typeof c.createdAt !== 'number' || typeof c.updatedAt !== 'number') return false;
   if (typeof c.pinned !== 'boolean' || typeof c.deleted !== 'boolean') return false;
+  if (c.isSnippet !== undefined && typeof c.isSnippet !== 'boolean') return false;
   if (!(c.board === null || typeof c.board === 'string')) return false;
   if (typeof c.origin !== 'object' || c.origin === null) return false;
   if (!sameSet(Object.keys(c.origin), schema.originKeys)) return false;
@@ -69,6 +70,11 @@ console.log('fixtures vs backend push validation');
 check('fixture count covers every kind', schema.kinds.every((k) => fixtures.some((f) => f.kind === k)));
 check('fixtures include a tombstone', fixtures.some((f) => f.deleted === true));
 check('fixtures include a pinned + boarded record', fixtures.some((f) => f.pinned && f.board));
+check('fixtures include a snippet record', fixtures.some((f) => f.isSnippet === true));
+check(
+  'a non-boolean isSnippet is rejected',
+  !isClipRecord({ ...fixtures[0], isSnippet: 'yes' }),
+);
 for (const f of fixtures) {
   check(`fixture ${f.kind} (${f.id.slice(0, 8)}) is a valid record`, isClipRecord(f));
   check(
