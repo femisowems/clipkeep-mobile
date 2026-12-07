@@ -257,7 +257,8 @@ export async function deviceId(): Promise<string> {
 
 // MARK: - Slice 3: pin / board / delete mutations + local boards
 
-/** Apply a local mutation (pin, board move, delete) to one clip:
+/** Apply a local mutation (pin, board move, delete, snippet
+ *  mark) to one clip:
  *  update the payload + index columns, bump updatedAt (the server's
  *  last-writer-wins key) and mark the row dirty so the next push
  *  carries it. A clip deleted before it ever reached the server
@@ -266,7 +267,7 @@ export async function deviceId(): Promise<string> {
  *  clip was dropped. */
 export async function mutateClip(
   id: string,
-  patch: { pinned?: boolean; board?: string | null; deleted?: boolean },
+  patch: { pinned?: boolean; board?: string | null; deleted?: boolean; isSnippet?: boolean },
 ): Promise<StoredClip | null> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
@@ -278,6 +279,12 @@ export async function mutateClip(
   if (patch.pinned !== undefined) clip.pinned = patch.pinned;
   if (patch.board !== undefined) clip.board = patch.board;
   if (patch.deleted !== undefined) clip.deleted = patch.deleted;
+  // Snippets: unmarking deletes the key outright — "absent" is
+  // the one canonical spelling of "not a snippet" on the wire.
+  if (patch.isSnippet !== undefined) {
+    if (patch.isSnippet) clip.isSnippet = true;
+    else delete clip.isSnippet;
+  }
   clip.updatedAt = Math.floor(Date.now() / 1000);
   if (clip.deleted && clip.rev === 0) {
     await database.runAsync('DELETE FROM clips WHERE id = ?', id);

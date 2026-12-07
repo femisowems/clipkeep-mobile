@@ -21,6 +21,9 @@ export interface ClipRecord {
   /** Touched on ANY mutation. */
   updatedAt: number;
   pinned: boolean;
+  /** Snippet template (roadmap #8): the text carries {placeholders}
+   *  that are filled in at use time. Absent = not a snippet. */
+  isSnippet?: boolean;
   board: string | null;
   origin: { deviceId: string; platform: string };
   /** Tombstone flag — deletes are rows, not absences. */

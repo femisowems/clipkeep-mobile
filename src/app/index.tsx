@@ -41,11 +41,13 @@ import type { StoredClip } from '@/lib/types';
  * in from the cloud; slice 2 added deliberate capture + push; slice 3
  * adds search, the summary cards, the Boards screen and Pinned view,
  * and clip mutations (pin / board / delete) that sync back out.
+ * Roadmap #8 adds the fourth summary card: the Snippets filter.
  */
 
 const CARD_ALL = '#E4572E';
 const CARD_PINNED = '#0E7C6F';
 const CARD_BOARDS = '#5B5BD6';
+const CARD_SNIPPETS = '#D97706';
 const BOARD_COVER_COLORS = ['#E4572E', '#0E7C6F', '#5B5BD6', '#E8912D', '#8B5CF6', '#0F766E'];
 
 function coverColor(name: string): string {
@@ -70,6 +72,7 @@ export default function GalleryScreen() {
   const [pinnedCount, setPinnedCount] = useState(0);
   const [board, setBoard] = useState<string | null>(null);
   const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [snippetsOnly, setSnippetsOnly] = useState(false);
   const [view, setView] = useState<'grid' | 'boards'>('grid');
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -220,23 +223,28 @@ export default function GalleryScreen() {
     await reload();
     setBoard(name);
     setPinnedOnly(false);
+    setSnippetsOnly(false);
     setView('grid');
   }, [newBoardName, reload]);
 
   const openBoard = useCallback((name: string) => {
     setBoard(name);
     setPinnedOnly(false);
+    setSnippetsOnly(false);
     setView('grid');
   }, []);
+
+  const snippetCount = useMemo(() => clips.filter((clip) => clip.isSnippet === true).length, [clips]);
 
   const visible = useMemo(() => {
     let out = clips;
     if (board) out = out.filter((clip) => clip.board === board);
     if (pinnedOnly) out = out.filter((clip) => clip.pinned);
+    if (snippetsOnly) out = out.filter((clip) => clip.isSnippet === true);
     const q = query.trim().toLowerCase();
     if (q) out = out.filter((clip) => matchesQuery(clip, q));
     return out;
-  }, [clips, board, pinnedOnly, query]);
+  }, [clips, board, pinnedOnly, snippetsOnly, query]);
 
   const searching = query.trim().length > 0;
 
@@ -282,10 +290,11 @@ export default function GalleryScreen() {
               color={CARD_ALL}
               count={clips.length}
               label="All clips"
-              active={view === 'grid' && !board && !pinnedOnly}
+              active={view === 'grid' && !board && !pinnedOnly && !snippetsOnly}
               onPress={() => {
                 setBoard(null);
                 setPinnedOnly(false);
+                setSnippetsOnly(false);
                 setView('grid');
               }}
             />
@@ -297,6 +306,7 @@ export default function GalleryScreen() {
               onPress={() => {
                 setBoard(null);
                 setPinnedOnly(true);
+                setSnippetsOnly(false);
                 setView('grid');
               }}
             />
@@ -306,6 +316,18 @@ export default function GalleryScreen() {
               label="Boards"
               active={view === 'boards'}
               onPress={() => setView('boards')}
+            />
+            <SummaryCard
+              color={CARD_SNIPPETS}
+              count={snippetCount}
+              label="Snippets"
+              active={view === 'grid' && snippetsOnly}
+              onPress={() => {
+                setBoard(null);
+                setPinnedOnly(false);
+                setSnippetsOnly(true);
+                setView('grid');
+              }}
             />
           </View>
         ) : null}
@@ -413,7 +435,9 @@ export default function GalleryScreen() {
                         ? 'Nothing on this board yet'
                         : pinnedOnly
                           ? 'Nothing pinned yet'
-                          : 'No clips yet'}
+                          : snippetsOnly
+                            ? 'No snippets yet'
+                            : 'No clips yet'}
                   </ThemedText>
                   <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
                     {searching
@@ -422,7 +446,9 @@ export default function GalleryScreen() {
                         ? 'File a clip here from its detail view (Board), or on your Mac.'
                         : pinnedOnly
                           ? 'Pin a clip from its detail view and it will live here.'
-                          : 'Copy something anywhere, then tap Save current clipboard below. Clips from your Mac appear here too once sync is on there (Settings → Account).'}
+                          : snippetsOnly
+                            ? 'Mark a text or link clip as a snippet from its detail view, write {placeholders} into it, and it will live here.'
+                            : 'Copy something anywhere, then tap Save current clipboard below. Clips from your Mac appear here too once sync is on there (Settings → Account).'}
                   </ThemedText>
                 </View>
               )

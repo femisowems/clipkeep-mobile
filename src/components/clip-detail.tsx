@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BRAND_ACCENT } from '@/components/sign-in';
+import { SnippetFill } from '@/components/snippet-fill';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -21,12 +22,14 @@ import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
 import type { BoardCount } from '@/lib/db';
 import { formatBytes, isHexColor } from '@/lib/format';
+import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
 import type { StoredClip } from '@/lib/types';
 
 export interface ClipPatch {
   pinned?: boolean;
   board?: string | null;
   deleted?: boolean;
+  isSnippet?: boolean;
 }
 
 /**
@@ -34,7 +37,10 @@ export interface ClipPatch {
  * matters, and the action bar — Copy / Pin / Board / Delete. Slice 3
  * wired the actions to the store: every change is a local mutation
  * that the next push carries to the other devices. Delete confirms
- * inline (first tap arms it, second tap deletes).
+ * inline (first tap arms it, second tap deletes). Text and link
+ * clips can also be marked as snippets (roadmap #8): a snippet's
+ * primary action fills its {placeholders} in — via the fill-in
+ * sheet when it asks questions, instantly when it doesn't.
  */
 export function ClipDetail({
   clip,
@@ -54,6 +60,7 @@ export function ClipDetail({
   const [copiedClipId, setCopiedClipId] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [fillOpen, setFillOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
 
   const sha = clip?.image?.sha256;
@@ -116,6 +123,7 @@ export function ClipDetail({
     setArmClipId(clipId);
     setConfirmingDelete(false);
     setPickerOpen(false);
+    setFillOpen(false);
     setNewBoardName('');
   }
 
@@ -130,6 +138,31 @@ export function ClipDetail({
   const copy = async () => {
     if (!copyText) return;
     await Clipboard.setStringAsync(copyText);
+    setCopiedClipId(clip.id);
+  };
+
+  // Snippets (text/link clips only): the primary action fills
+  // the template in instead of copying it raw.
+  const isSnippetClip =
+    clip.isSnippet === true && (clip.kind === 'text' || clip.kind === 'link') && !!clip.text;
+  const snippetAsked = isSnippetClip ? askedPlaceholders(clip.text!) : [];
+
+  const useSnippet = async () => {
+    if (!clip.text) return;
+    if (snippetAsked.length > 0) {
+      setFillOpen(true);
+      return;
+    }
+    // Nothing to ask — resolve the autos and copy at once. The
+    // {clipboard} value is what's on the clipboard now, read
+    // before we replace it.
+    let current = '';
+    try {
+      current = (await Clipboard.hasStringAsync()) ? await Clipboard.getStringAsync() : '';
+    } catch {
+      // No readable clipboard text — {clipboard} resolves empty.
+    }
+    await Clipboard.setStringAsync(resolveSnippet(clip.text, {}, autoValues(current)));
     setCopiedClipId(clip.id);
   };
 
@@ -148,7 +181,8 @@ export function ClipDetail({
   const swatch = clip.kind === 'color' && clip.text && isHexColor(clip.text) ? clip.text.trim() : null;
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <>
+      <Modal visible animationType="slide" onRequestClose={onClose}>
       <ThemedView style={styles.container}>
         <SafeAreaView style={styles.safeArea}>
           <View style={styles.topBar}>
@@ -211,6 +245,7 @@ export function ClipDetail({
               {clip.sourceApp ? <MetaRow label="From" value={clip.sourceApp} /> : null}
               {clip.board ? <MetaRow label="Board" value={clip.board} /> : null}
               {clip.pinned ? <MetaRow label="Pinned" value="Yes" /> : null}
+              {clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
               {clip.kind === 'link' && clip.text ? (
                 <Pressable onPress={() => Linking.openURL(clip.text!)} hitSlop={8}>
                   <ThemedText type="linkPrimary">Open link</ThemedText>
@@ -259,7 +294,15 @@ export function ClipDetail({
           ) : null}
 
           <View style={styles.actions}>
-            {copyText ? (
+            {isSnippetClip ? (
+              <Pressable
+                onPress={useSnippet}
+                style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
+                <ThemedText type="smallBold" style={styles.primaryButtonText}>
+                  {copied ? 'Copied ✓' : snippetAsked.length > 0 ? 'Fill in' : 'Copy'}
+                </ThemedText>
+              </Pressable>
+            ) : copyText ? (
               <Pressable
                 onPress={copy}
                 style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
@@ -273,6 +316,13 @@ export function ClipDetail({
               style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
               <ThemedText type="smallBold">{clip.pinned ? 'Unpin' : 'Pin'}</ThemedText>
             </Pressable>
+            {(clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
+              <Pressable
+                onPress={() => onMutate({ isSnippet: !clip.isSnippet })}
+                style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+                <ThemedText type="smallBold">{clip.isSnippet ? 'Snippet ✓' : 'Snippet'}</ThemedText>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => setPickerOpen((open) => !open)}
               style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
@@ -299,7 +349,9 @@ export function ClipDetail({
           </View>
         </SafeAreaView>
       </ThemedView>
-    </Modal>
+      </Modal>
+      <SnippetFill clip={fillOpen ? clip : null} onClose={() => setFillOpen(false)} />
+    </>
   );
 }
 
