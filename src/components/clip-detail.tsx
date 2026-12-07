@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BRAND_ACCENT } from '@/components/sign-in';
+import { ClipEdit } from '@/components/clip-edit';
 import { SnippetFill } from '@/components/snippet-fill';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -30,11 +31,14 @@ export interface ClipPatch {
   board?: string | null;
   deleted?: boolean;
   isSnippet?: boolean;
+  text?: string;
 }
 
 /**
  * The clip detail view (Design C): full content, the metadata that
- * matters, and the action bar — Copy / Pin / Board / Delete. Slice 3
+ * matters, and the action bar — Copy / Pin / Board / Delete. An
+ * Edit button in the top bar (beside Done) opens a text editor for
+ * text/link clips. Slice 3
  * wired the actions to the store: every change is a local mutation
  * that the next push carries to the other devices. Delete confirms
  * inline (first tap arms it, second tap deletes). Text and link
@@ -61,6 +65,7 @@ export function ClipDetail({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [fillOpen, setFillOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
 
   const sha = clip?.image?.sha256;
@@ -124,6 +129,7 @@ export function ClipDetail({
     setConfirmingDelete(false);
     setPickerOpen(false);
     setFillOpen(false);
+    setEditOpen(false);
     setNewBoardName('');
   }
 
@@ -187,9 +193,16 @@ export function ClipDetail({
         <SafeAreaView style={styles.safeArea}>
           <View style={styles.topBar}>
             <ThemedText type="subtitle">Clip</ThemedText>
-            <Pressable onPress={onClose} hitSlop={12}>
-              <ThemedText type="linkPrimary">Done</ThemedText>
-            </Pressable>
+            <View style={styles.topBarActions}>
+              {(clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
+                <Pressable onPress={() => setEditOpen(true)} hitSlop={12}>
+                  <ThemedText type="linkPrimary">Edit</ThemedText>
+                </Pressable>
+              ) : null}
+              <Pressable onPress={onClose} hitSlop={12}>
+                <ThemedText type="linkPrimary">Done</ThemedText>
+              </Pressable>
+            </View>
           </View>
 
           <ScrollView contentContainerStyle={styles.content}>
@@ -360,6 +373,13 @@ export function ClipDetail({
       </ThemedView>
       </Modal>
       <SnippetFill clip={fillOpen ? clip : null} onClose={() => setFillOpen(false)} />
+      <ClipEdit
+        clip={editOpen ? clip : null}
+        onSave={async (text) => {
+          await onMutate({ text });
+        }}
+        onClose={() => setEditOpen(false)}
+      />
     </>
   );
 }
@@ -410,6 +430,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
   },
+  topBarActions: { flexDirection: 'row', gap: Spacing.four, alignItems: 'center' },
   content: { padding: Spacing.three, gap: Spacing.three },
   fullImage: { width: '100%', height: 320, borderRadius: 12 },
   imagePlaceholder: {
