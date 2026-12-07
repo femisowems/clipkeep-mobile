@@ -102,13 +102,15 @@ export default function GalleryScreen() {
   }, []);
 
   /** Push local changes, then pull + apply + reload, with no state
-   *  writes of its own. Returns false on failure. */
+   *  writes of its own. Returns false on failure — including a
+   *  push pass that left items behind (per-item failures don't
+   *  throw), so a "synced ✓" note never overclaims. */
   const doSync = useCallback(async (): Promise<boolean> => {
     try {
-      await pushPending(tokens);
+      const summary = await pushPending(tokens);
       await pullAll(tokens);
       await reload();
-      return true;
+      return summary.failed === 0;
     } catch {
       return false;
     }

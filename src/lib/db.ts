@@ -219,6 +219,20 @@ export async function markPushRejected(id: string): Promise<void> {
   await database.runAsync('UPDATE clips SET dirty = 0 WHERE id = ?', id);
 }
 
+/** Replace a stored clip's payload in place (the image-digest
+ *  migration rewrites image.sha256 / image.file). The columns
+ *  derived from the payload don't change in that pass, and the
+ *  dirty/rev bookkeeping is untouched — the clip still owes
+ *  the server a push. */
+export async function rewriteClipPayload(clip: StoredClip): Promise<void> {
+  const database = await db();
+  await database.runAsync(
+    'UPDATE clips SET payload = ? WHERE id = ?',
+    JSON.stringify(clip),
+    clip.id,
+  );
+}
+
 /** The newest live clip, for capture de-duplication. */
 export async function latestClip(): Promise<StoredClip | null> {
   const database = await db();
