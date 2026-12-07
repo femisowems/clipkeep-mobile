@@ -1,26 +1,59 @@
+import Constants from 'expo-constants';
+import * as Updates from 'expo-updates';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
-import { countClips, countPendingPush, getLastRev } from '@/lib/db';
+import { countClips, countPendingPush, getLastRev, getSnippetName, setSnippetName } from '@/lib/db';
 import { useSession } from '@/lib/session';
 
 /**
+ * Which build is actually running. The app version only changes
+ * with a full store/EAS build; over-the-air updates keep the
+ * version and change the update id + date instead — so the update
+ * line is the proof an OTA arrived. Both describe the running
+ * bundle, which only changes on relaunch, so module scope is fine.
+ */
+const APP_VERSION = Constants.expoConfig?.version ?? '—';
+const UPDATE_LINE = ((): string => {
+  if (Updates.isEmbeddedLaunch || !Updates.updateId) {
+    return 'Built-in bundle — no over-the-air update applied yet.';
+  }
+  const d = Updates.createdAt;
+  const when = d
+    ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    : '';
+  return `Update ${Updates.updateId.slice(0, 8)}${when ? ` · ${when}` : ''}`;
+})();
+
+/**
  * Settings: who is signed in, what the local store holds, a manual
- * sync, and sign-out. (Design C's fuller settings — retention,
+ * sync, the {myName} profile name for snippets, and sign-out.
+ * (Design C's fuller settings — retention,
  * capture options — arrive with the slices that need them.)
  */
 export default function SettingsScreen() {
   const { email, signOut, tokens } = useSession();
+  const theme = useTheme();
   const [clipCount, setClipCount] = useState<number | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [lastRev, setLastRev] = useState<number | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [snippetName, setSnippetNameState] = useState('');
 
   const reloadStats = useCallback(async () => {
     const [count, rev, pending] = await Promise.all([countClips(), getLastRev(), countPendingPush()]);
@@ -32,20 +65,26 @@ export default function SettingsScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [count, rev, pending] = await Promise.all([
+      const [count, rev, pending, name] = await Promise.all([
         countClips(),
         getLastRev(),
         countPendingPush(),
+        getSnippetName(),
       ]);
       if (cancelled) return;
       setClipCount(count);
       setLastRev(rev);
       setPendingCount(pending);
+      setSnippetNameState(name);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const saveSnippetName = () => {
+    void setSnippetName(snippetName.trim());
+  };
 
   const syncNow = async () => {
     setSyncing(true);
@@ -57,7 +96,12 @@ export default function SettingsScreen() {
       const parts: string[] = [];
       if (push.pushed > 0) parts.push(`${push.pushed} sent up`);
       if (changed > 0) parts.push(`${changed} update${changed === 1 ? '' : 's'} applied`);
-      setNote(parts.length > 0 ? `Synced — ${parts.join(', ')}.` : 'Already up to date.');
+      if (push.failed > 0) parts.push(`${push.failed} item${push.failed === 1 ? '' : 's'} couldn't sync`);
+      setNote(
+        parts.length > 0
+          ? `${push.pushed > 0 || changed > 0 ? 'Synced — ' : ''}${parts.join(', ')}.`
+          : 'Already up to date.',
+      );
     } catch {
       setNote('Sync failed. Check your connection and try again.');
     } finally {
@@ -114,6 +158,40 @@ export default function SettingsScreen() {
             </Pressable>
           </View>
 
+          <View style={styles.section}>
+            <ThemedText type="smallBold" themeColor="textSecondary">
+              SNIPPETS
+            </ThemedText>
+            <TextInput
+              value={snippetName}
+              onChangeText={setSnippetNameState}
+              onBlur={saveSnippetName}
+              onSubmitEditing={saveSnippetName}
+              placeholder="Your name"
+              placeholderTextColor={theme.textSecondary}
+              style={[styles.input, { color: theme.text }]}
+              autoCapitalize="words"
+              autoCorrect={false}
+              returnKeyType="done"
+            />
+            <ThemedText type="small" themeColor="textSecondary">
+              Fills {'{myName}'} in your snippets automatically. Kept on this phone only.
+            </ThemedText>
+          </View>
+
+          <View style={styles.section}>
+            <ThemedText type="smallBold" themeColor="textSecondary">
+              APP
+            </ThemedText>
+            <ThemedText type="small">
+              Version {APP_VERSION}
+              {Updates.channel ? ` · ${Updates.channel} channel` : ''}
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {UPDATE_LINE}
+            </ThemedText>
+          </View>
+
           <Pressable
             onPress={confirmSignOut}
             style={({ pressed }) => [styles.signOutButton, pressed && styles.pressed]}>
@@ -136,6 +214,14 @@ const styles = StyleSheet.create({
     paddingBottom: BottomTabInset + Spacing.three,
   },
   section: { gap: Spacing.two },
+  input: {
+    borderWidth: 1,
+    borderColor: '#88888855',
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
   secondaryButton: {
     borderRadius: 12,
     paddingVertical: 12,

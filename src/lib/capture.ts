@@ -1,9 +1,9 @@
 import * as Clipboard from 'expo-clipboard';
-import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync, randomUUID } from 'expo-crypto';
+import { CryptoDigestAlgorithm, digest, randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { deviceId, insertLocalClip, latestClip } from './db';
+import { deviceId, insertLocalClip, latestClip, listPendingPush, rewriteClipPayload } from './db';
 import { isHexColor } from './format';
 import type { ClipRecord, StoredClip } from './types';
 
@@ -79,9 +79,71 @@ function imagesDir(): Directory {
   return new Directory(Paths.document, 'clipkeep-images');
 }
 
-/** Where a captured image's bytes live on this device. */
+/** Where a captured image's bytes live on this device. New
+ *  digests are hex, safe as a filename as-is; the '/' → '_'
+ *  swap covers files written before the digest fix, whose
+ *  base64 digests could contain '/' — a path separator — and
+ *  the migration below reads those files through here. */
 export function localImageFile(sha256: string, ext: string): File {
-  return new File(imagesDir(), `${sha256}.${ext}`);
+  return new File(imagesDir(), `${sha256.replace(/\//g, '_')}.${ext}`);
+}
+
+/** SHA-256 of the raw bytes as 64 lowercase hex characters —
+ *  the digest convention the backend presign validates and
+ *  the Mac computes (sha256Hex), so the same image on two
+ *  devices is the same content address and one cloud object.
+ *  (The phone originally stored a base64 digest of the base64
+ *  text; the backend rejects that format, so no phone image
+ *  bytes ever uploaded — see migrateLegacyImageDigests.) */
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  const hash = await digest(CryptoDigestAlgorithm.SHA256, buffer);
+  const view = new Uint8Array(hash);
+  let hex = '';
+  for (const b of view) hex += b.toString(16).padStart(2, '0');
+  return hex;
+}
+
+const HEX_SHA256 = /^[a-f0-9]{64}$/;
+
+/** One-time repair for image clips captured before the digest
+ *  fix: their sha256 is a base64 digest the backend presign
+ *  rejects, so their bytes (and, through the push gate, their
+ *  records) could never sync. Recompute the hex digest from
+ *  the local bytes, move the file to the hex name, and rewrite
+ *  the record — it stays dirty, so the same push pass uploads
+ *  it. Clips whose bytes are gone are left alone. Runs at the
+ *  head of every push pass; a no-op once everything is hex. */
+export async function migrateLegacyImageDigests(): Promise<void> {
+  const pending = await listPendingPush();
+  for (const clip of pending) {
+    if (clip.kind !== 'image' || !clip.image || HEX_SHA256.test(clip.image.sha256)) continue;
+    const ext = clip.image.file.split('.').pop()?.toLowerCase() ?? '';
+    if (!ext) continue;
+    const oldFile = localImageFile(clip.image.sha256, ext);
+    if (!oldFile.exists) continue;
+    const bytes = await oldFile.bytes();
+    const sha256 = await sha256Hex(bytes);
+    const newFile = localImageFile(sha256, ext);
+    if (!newFile.exists) {
+      imagesDir().create({ idempotent: true, intermediates: true });
+      newFile.create({ overwrite: true });
+      newFile.write(bytes);
+    }
+    await rewriteClipPayload({
+      ...clip,
+      updatedAt: nowSeconds(),
+      image: { ...clip.image, sha256, file: `phone-${sha256.slice(0, 8)}.${ext}` },
+    });
+    try {
+      oldFile.delete();
+    } catch {
+      // A leftover file under the old name is harmless.
+    }
+  }
 }
 
 async function recordFromClipboardImage(): Promise<ClipRecord | null> {
@@ -98,14 +160,13 @@ async function recordFromClipboardImage(): Promise<ClipRecord | null> {
     try {
       const image = await Clipboard.getImageAsync({ format: attempt.format });
       if (!image || !image.data) continue;
-      const sha256 = await digestStringAsync(CryptoDigestAlgorithm.SHA256, image.data, {
-        encoding: CryptoEncoding.BASE64,
-      });
+      const bytes = base64ToBytes(image.data);
+      const sha256 = await sha256Hex(bytes);
       const file = localImageFile(sha256, attempt.ext);
       if (!file.exists) {
         imagesDir().create({ idempotent: true, intermediates: true });
         file.create({ overwrite: true });
-        file.write(base64ToBytes(image.data));
+        file.write(bytes);
       }
       return {
         ...(await baseRecord('image')),
@@ -172,21 +233,6 @@ export async function captureSharedText(raw: string): Promise<CaptureResult> {
   }
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i];
-    const b = bytes[i + 1] ?? 0;
-    const c = bytes[i + 2] ?? 0;
-    out += chars[a >> 2];
-    out += chars[((a & 3) << 4) | (b >> 4)];
-    out += i + 1 < bytes.length ? chars[((b & 15) << 2) | (c >> 6)] : '=';
-    out += i + 2 < bytes.length ? chars[c & 63] : '=';
-  }
-  return out;
-}
-
 // The extensions the push pass can presign (its content-type map) —
 // a shared image outside this set can't be uploaded, so it is
 // refused here rather than stored as a clip that never syncs.
@@ -220,9 +266,7 @@ export async function captureSharedImage(shared: SharedImageFile): Promise<Captu
     }
     const bytes = await new File(shared.path).bytes();
     if (bytes.length === 0) return { status: 'empty' };
-    const sha256 = await digestStringAsync(CryptoDigestAlgorithm.SHA256, bytesToBase64(bytes), {
-      encoding: CryptoEncoding.BASE64,
-    });
+    const sha256 = await sha256Hex(bytes);
     const file = localImageFile(sha256, ext);
     if (!file.exists) {
       imagesDir().create({ idempotent: true, intermediates: true });

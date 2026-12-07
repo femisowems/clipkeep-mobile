@@ -63,5 +63,15 @@
     "pinned": false, "board": null,
     "origin": { "deviceId": "device-phone-1", "platform": "android" },
     "deleted": true
+  },
+  {
+    "schema": 1, "id": "88888888-8888-4888-8888-888888888888", "kind": "text",
+    "text": "Hi {name}, following up on {date} — details: {clipboard}",
+    "isSnippet": true,
+    "sourceApp": "Notes", "sourceId": null,
+    "createdAt": 1765001000, "updatedAt": 1765001000,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": false
   }
 ]

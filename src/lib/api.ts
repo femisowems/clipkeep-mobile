@@ -184,6 +184,15 @@ export interface PushSummary {
  *  Per-item outcomes are applied back to the store — an LWW loss
  *  adopts the server's version; a rejected record stops retrying. */
 export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
+  // Repair pre-fix image digests first — a migrated clip must
+  // be picked up by this same pass. Fail-soft: migration must
+  // never block the push itself.
+  try {
+    const { migrateLegacyImageDigests } = await import('./capture');
+    await migrateLegacyImageDigests();
+  } catch {
+    // The un-migrated clips fail this pass as before.
+  }
   const pending = await listPendingPush();
   if (pending.length === 0) return { pushed: 0, failed: 0 };
 

@@ -1,0 +1,25 @@
+import { stashGoogleAuthCode } from '../lib/google-auth-pending';
+
+/**
+ * System deep links that aren't routes. The Cognito hosted-UI
+ * redirect (clipkeep://auth?code=…) is a sign-in callback, not a
+ * screen: stash the code for the session layer to exchange, and
+ * land on the root route instead of the unmatched-route page.
+ * Every other link passes through untouched.
+ */
+export function redirectSystemPath({ path }: { path: string; initial: boolean }): string {
+  try {
+    const withoutScheme = path.startsWith('clipkeep://')
+      ? path.slice('clipkeep://'.length)
+      : path;
+    const [pathname, query = ''] = withoutScheme.split('?');
+    if (pathname === '/auth' || pathname === 'auth') {
+      const code = new URLSearchParams(query.split('#')[0]).get('code');
+      if (code) stashGoogleAuthCode(code);
+      return '/';
+    }
+  } catch {
+    // Never let link handling crash the app; fall through.
+  }
+  return path;
+}

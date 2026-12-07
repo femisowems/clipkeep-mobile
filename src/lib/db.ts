@@ -219,6 +219,20 @@ export async function markPushRejected(id: string): Promise<void> {
   await database.runAsync('UPDATE clips SET dirty = 0 WHERE id = ?', id);
 }
 
+/** Replace a stored clip's payload in place (the image-digest
+ *  migration rewrites image.sha256 / image.file). The columns
+ *  derived from the payload don't change in that pass, and the
+ *  dirty/rev bookkeeping is untouched — the clip still owes
+ *  the server a push. */
+export async function rewriteClipPayload(clip: StoredClip): Promise<void> {
+  const database = await db();
+  await database.runAsync(
+    'UPDATE clips SET payload = ? WHERE id = ?',
+    JSON.stringify(clip),
+    clip.id,
+  );
+}
+
 /** The newest live clip, for capture de-duplication. */
 export async function latestClip(): Promise<StoredClip | null> {
   const database = await db();
@@ -243,7 +257,8 @@ export async function deviceId(): Promise<string> {
 
 // MARK: - Slice 3: pin / board / delete mutations + local boards
 
-/** Apply a local mutation (pin, board move, delete) to one clip:
+/** Apply a local mutation (pin, board move, delete, snippet
+ *  mark, text edit) to one clip:
  *  update the payload + index columns, bump updatedAt (the server's
  *  last-writer-wins key) and mark the row dirty so the next push
  *  carries it. A clip deleted before it ever reached the server
@@ -252,7 +267,13 @@ export async function deviceId(): Promise<string> {
  *  clip was dropped. */
 export async function mutateClip(
   id: string,
-  patch: { pinned?: boolean; board?: string | null; deleted?: boolean },
+  patch: {
+    pinned?: boolean;
+    board?: string | null;
+    deleted?: boolean;
+    isSnippet?: boolean;
+    text?: string;
+  },
 ): Promise<StoredClip | null> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
@@ -264,6 +285,15 @@ export async function mutateClip(
   if (patch.pinned !== undefined) clip.pinned = patch.pinned;
   if (patch.board !== undefined) clip.board = patch.board;
   if (patch.deleted !== undefined) clip.deleted = patch.deleted;
+  // A text edit rewrites the payload's text only — id, createdAt,
+  // pin, board and the snippet flag all ride along untouched.
+  if (patch.text !== undefined) clip.text = patch.text;
+  // Snippets: unmarking deletes the key outright — "absent" is
+  // the one canonical spelling of "not a snippet" on the wire.
+  if (patch.isSnippet !== undefined) {
+    if (patch.isSnippet) clip.isSnippet = true;
+    else delete clip.isSnippet;
+  }
   clip.updatedAt = Math.floor(Date.now() / 1000);
   if (clip.deleted && clip.rev === 0) {
     await database.runAsync('DELETE FROM clips WHERE id = ?', id);
@@ -309,4 +339,72 @@ export async function addExtraBoard(name: string): Promise<void> {
   const existing = await listExtraBoards();
   if (existing.includes(name)) return;
   await setMeta(EXTRA_BOARDS_KEY, JSON.stringify([...existing, name]));
+}
+
+// MARK: - Snippet fill-in memory + profile name (local only)
+
+const SNIPPET_ANSWERS_KEY = 'snippetAnswers';
+const SNIPPET_NAME_KEY = 'snippetName';
+
+type SnippetAnswerMap = Record<string, Record<string, string>>;
+
+async function readSnippetAnswerMap(): Promise<SnippetAnswerMap> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    SNIPPET_ANSWERS_KEY,
+  );
+  if (!row) return {};
+  try {
+    const parsed: unknown = JSON.parse(row.value);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    const out: SnippetAnswerMap = {};
+    for (const [clipId, answers] of Object.entries(parsed)) {
+      if (typeof answers !== 'object' || answers === null || Array.isArray(answers)) continue;
+      const clean: Record<string, string> = {};
+      for (const [name, value] of Object.entries(answers)) {
+        if (typeof value === 'string') clean[name] = value;
+      }
+      out[clipId] = clean;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** The answers last used for one snippet's placeholders, by
+ *  placeholder name. Deliberately local-only: they are typing
+ *  memory for this phone's fill-in sheet, not clip data, so
+ *  they never enter the sync record. */
+export async function getSnippetAnswers(clipId: string): Promise<Record<string, string>> {
+  const all = await readSnippetAnswerMap();
+  return all[clipId] ?? {};
+}
+
+/** Merge answers into one snippet's remembered set (later
+ *  values win per placeholder). */
+export async function saveSnippetAnswers(
+  clipId: string,
+  answers: Record<string, string>,
+): Promise<void> {
+  if (Object.keys(answers).length === 0) return;
+  const all = await readSnippetAnswerMap();
+  all[clipId] = { ...(all[clipId] ?? {}), ...answers };
+  await setMeta(SNIPPET_ANSWERS_KEY, JSON.stringify(all));
+}
+
+/** The profile name behind the {myName} snippet placeholder,
+ *  '' when none is set. Local-only, like the fill-in memory. */
+export async function getSnippetName(): Promise<string> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    SNIPPET_NAME_KEY,
+  );
+  return row?.value ?? '';
+}
+
+export async function setSnippetName(name: string): Promise<void> {
+  await setMeta(SNIPPET_NAME_KEY, name);
 }

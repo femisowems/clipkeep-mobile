@@ -1,11 +1,12 @@
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
+import { localImageFile } from '@/lib/capture';
 import { domainOf, formatBytes, isHexColor, relativeTime } from '@/lib/format';
 import type { StoredClip } from '@/lib/types';
 
@@ -23,6 +24,22 @@ const URL_TTL_MS = 10 * 60 * 1000;
 function useImageUrl(clip: StoredClip, tokens: TokenProvider): string | null {
   const sha = clip.image?.sha256;
   const ext = clip.image ? imageExt(clip.image.file) : '';
+
+  // Bytes on this device win: instant, and available before
+  // the cloud copy lands (a phone capture used to sit behind
+  // the cloud check and showed a placeholder until relaunch).
+  // Recomputed when the content address changes — the digest
+  // migration rewrites it in place.
+  const localUri = useMemo(() => {
+    if (!sha || clip.kind !== 'image') return null;
+    try {
+      const file = localImageFile(sha, ext);
+      return file.exists ? file.uri : null;
+    } catch {
+      return null;
+    }
+  }, [sha, ext, clip.kind]);
+
   const [entry, setEntry] = useState<{ sha: string; url: string } | null>(() => {
     if (!sha) return null;
     const hit = urlCache.get(sha);
@@ -30,25 +47,54 @@ function useImageUrl(clip: StoredClip, tokens: TokenProvider): string | null {
   });
 
   useEffect(() => {
-    if (!sha || clip.kind !== 'image') return;
-    const hit = urlCache.get(sha);
-    if (hit && Date.now() - hit.fetchedAt < URL_TTL_MS) return;
+    if (!sha || clip.kind !== 'image' || localUri) return;
     let cancelled = false;
-    presignDownload(sha, ext, tokens)
-      .then((res) => {
-        if (cancelled || !res.exists || !res.downloadUrl) return;
-        urlCache.set(sha, { url: res.downloadUrl, fetchedAt: Date.now() });
-        setEntry({ sha, url: res.downloadUrl });
-      })
-      .catch(() => {
-        // Bytes not in the cloud (or offline): the tile renders
-        // from metadata instead.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const hit = urlCache.get(sha);
+    if (hit && Date.now() - hit.fetchedAt < URL_TTL_MS) {
+      // Adopt the cached URL asynchronously, the same shape
+      // as a fetch resolving — covers the content address
+      // changing to one whose URL is already cached.
+      Promise.resolve().then(() => {
+        if (!cancelled) setEntry({ sha, url: hit.url });
       });
+      return () => {
+        cancelled = true;
+      };
+    }
+    // The bytes may still be uploading from another device
+    // when the tile first checks — re-check a few times
+    // instead of leaving the placeholder up until relaunch.
+    const retryDelaysMs = [4_000, 12_000, 30_000];
+    const attempt = (retry: number) => {
+      presignDownload(sha, ext, tokens)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.exists && res.downloadUrl) {
+            urlCache.set(sha, { url: res.downloadUrl, fetchedAt: Date.now() });
+            setEntry({ sha, url: res.downloadUrl });
+            return;
+          }
+          if (retry < retryDelaysMs.length) {
+            timer = setTimeout(() => attempt(retry + 1), retryDelaysMs[retry]);
+          }
+        })
+        .catch(() => {
+          // Offline or a transient failure: same bounded
+          // re-check; the tile renders from metadata meanwhile.
+          if (!cancelled && retry < retryDelaysMs.length) {
+            timer = setTimeout(() => attempt(retry + 1), retryDelaysMs[retry]);
+          }
+        });
+    };
+    attempt(0);
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
-  }, [sha, ext, clip.kind, tokens]);
+  }, [sha, ext, clip.kind, tokens, localUri]);
 
+  if (localUri) return localUri;
   return sha && entry?.sha === sha ? entry.url : null;
 }
 
