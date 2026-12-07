@@ -17,7 +17,7 @@ import { ClipTile } from '@/components/clip-tile';
 import { BRAND_ACCENT } from '@/components/sign-in';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { BottomTabInset, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
 import { captureClipboard, captureSharedImage, captureSharedText } from '@/lib/capture';
@@ -529,7 +529,7 @@ const styles = StyleSheet.create({
   captureBar: {
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
-    paddingBottom: BottomTabInset + Spacing.two,
+    paddingBottom: Spacing.two,
     gap: Spacing.one,
   },
   captureButton: {
