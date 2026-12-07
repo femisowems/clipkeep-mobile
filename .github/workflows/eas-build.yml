@@ -29,7 +29,7 @@ on:
         required: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: eas-build-${{ inputs.profile }}-${{ inputs.platform }}
@@ -67,3 +67,16 @@ jobs:
           else
             eas build --profile ${{ inputs.profile }} --platform ${{ inputs.platform }} --non-interactive
           fi
+
+      - name: Publish build to a GitHub release
+        if: ${{ (inputs.profile == 'preview' || inputs.profile == 'production') && inputs.platform != 'ios' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          eas build:list --platform android --profile ${{ inputs.profile }} --status finished --limit 1 --json --non-interactive > /tmp/build.json
+          url=$(jq -r '.[0].artifacts.applicationArchiveUrl // .[0].artifacts.buildUrl // empty' /tmp/build.json)
+          if [ -z "$url" ]; then echo "No artifact URL found on the latest finished build"; cat /tmp/build.json; exit 1; fi
+          version=$(jq -r '.expo.version' app.json)
+          curl -sL -o ClipKeep-Mobile.apk "$url"
+          tag="mobile-v${version}-${{ github.run_number }}"
+          gh release create "$tag" ClipKeep-Mobile.apk --title "ClipKeep Mobile v${version} — ${{ inputs.profile }} build ${{ github.run_number }}" --notes "Android ${{ inputs.profile }} build from EAS (workflow run ${{ github.run_number }}). Build message: ${{ inputs.message }}. Install over an existing ClipKeep to keep clips and sign-in; JS-only fixes after this build arrive over the air."
