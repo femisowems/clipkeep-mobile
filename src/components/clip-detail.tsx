@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -18,6 +18,7 @@ import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
+import { localImageFile } from '@/lib/capture';
 import type { BoardCount } from '@/lib/db';
 import { formatBytes, isHexColor } from '@/lib/format';
 import type { StoredClip } from '@/lib/types';
@@ -58,21 +59,55 @@ export function ClipDetail({
   const sha = clip?.image?.sha256;
   const ext = clip?.image ? imageExt(clip.image.file) : '';
   const clipId = clip?.id;
+  const clipKind = clip?.kind;
+
+  // Bytes on this device win — the detail used to insist on
+  // the cloud copy and reported "not in the cloud" for photos
+  // that were sitting on the phone. Recomputed when the
+  // content address changes (the digest migration rewrites
+  // it in place).
+  const localUri = useMemo(() => {
+    if (!sha || clipKind !== 'image') return null;
+    try {
+      const file = localImageFile(sha, ext);
+      return file.exists ? file.uri : null;
+    } catch {
+      return null;
+    }
+  }, [sha, ext, clipKind]);
 
   useEffect(() => {
-    if (!clipId || !sha) return;
+    if (!clipId || !sha || localUri) return;
     let cancelled = false;
-    presignDownload(sha, ext, tokens)
-      .then((res) => {
-        if (!cancelled && res.exists && res.downloadUrl) {
-          setFetched({ clipId, url: res.downloadUrl });
-        }
-      })
-      .catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The bytes may still be uploading from another device —
+    // re-check a few times instead of sitting on the
+    // placeholder until the view is reopened.
+    const retryDelaysMs = [4_000, 12_000, 30_000];
+    const attempt = (retry: number) => {
+      presignDownload(sha, ext, tokens)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.exists && res.downloadUrl) {
+            setFetched({ clipId, url: res.downloadUrl });
+            return;
+          }
+          if (retry < retryDelaysMs.length) {
+            timer = setTimeout(() => attempt(retry + 1), retryDelaysMs[retry]);
+          }
+        })
+        .catch(() => {
+          if (!cancelled && retry < retryDelaysMs.length) {
+            timer = setTimeout(() => attempt(retry + 1), retryDelaysMs[retry]);
+          }
+        });
+    };
+    attempt(0);
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
-  }, [clipId, sha, ext, tokens]);
+  }, [clipId, sha, ext, tokens, localUri]);
 
   // Arm states belong to one clip only — reset when the clip changes
   // (the render-time adjustment pattern, not an effect).
@@ -86,7 +121,7 @@ export function ClipDetail({
 
   if (!clip) return null;
 
-  const imageUrl = fetched?.clipId === clip.id ? fetched.url : null;
+  const imageUrl = localUri ?? (fetched?.clipId === clip.id ? fetched.url : null);
   const copied = copiedClipId === clip.id;
 
   const copyText =
