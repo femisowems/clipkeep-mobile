@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -181,8 +183,17 @@ export default function SettingsScreen() {
 
           <View style={styles.section}>
             <ThemedText type="smallBold" themeColor="textSecondary">
-              APP
+              ABOUT
             </ThemedText>
+            <View style={styles.aboutRow}>
+              <Image source={require('@/assets/images/icon.png')} style={styles.aboutLogo} />
+              <View style={styles.aboutText}>
+                <ThemedText type="smallBold">ClipKeep</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Clipboard history and snippets, synced across your devices.
+                </ThemedText>
+              </View>
+            </View>
             <ThemedText type="small">
               Version {APP_VERSION}
               {Updates.channel ? ` · ${Updates.channel} channel` : ''}
@@ -190,6 +201,24 @@ export default function SettingsScreen() {
             <ThemedText type="small" themeColor="textSecondary">
               {UPDATE_LINE}
             </ThemedText>
+            <ThemedText type="small">Built by Femi Sowemimo · StarterDev</ThemedText>
+            <Pressable onPress={() => Linking.openURL('https://starterdev.com')}>
+              <ThemedText type="smallBold" style={styles.linkText}>
+                starterdev.com
+              </ThemedText>
+            </Pressable>
+            <Pressable
+              onPress={() => Linking.openURL('https://github.com/femisowems/clipkeep-mobile')}>
+              <ThemedText type="smallBold" style={styles.linkText}>
+                ClipKeep on GitHub
+              </ThemedText>
+            </Pressable>
+            <Pressable
+              onPress={() => Linking.openURL('https://femisowems.github.io/clipkeep/privacy.html')}>
+              <ThemedText type="smallBold" style={styles.linkText}>
+                Privacy policy
+              </ThemedText>
+            </Pressable>
           </View>
 
           <Pressable
@@ -214,6 +243,10 @@ const styles = StyleSheet.create({
     paddingBottom: BottomTabInset + Spacing.three,
   },
   section: { gap: Spacing.two },
+  aboutRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  aboutLogo: { width: 46, height: 46, borderRadius: 11 },
+  aboutText: { flex: 1 },
+  linkText: { color: '#387A6F' },
   input: {
     borderWidth: 1,
     borderColor: '#88888855',
