@@ -12,7 +12,12 @@
       "bundleIdentifier": "com.starterdev.clipkeepmobile"
     },
     "android": {
-      "package": "com.starterdev.clipkeepmobile"
+      "package": "com.starterdev.clipkeepmobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#F7FAF8",
+        "monochromeImage": "./assets/images/adaptive-icon-mono.png"
+      }
     },
     "web": {
       "output": "server",
@@ -23,7 +28,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#322525",
+          "backgroundColor": "#F7FAF8",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
