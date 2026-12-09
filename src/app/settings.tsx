@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { BottomTabInset, Fonts, Spacing } from '@/constants/theme';
+import { BottomTabInset, Fonts, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
 import { countClips, countPendingPush, getLastRev, getSnippetName, setSnippetName } from '@/lib/db';
@@ -42,10 +42,10 @@ const UPDATE_LINE = ((): string => {
 })();
 
 /**
- * Settings: who is signed in, what the local store holds, a manual
- * sync, the {myName} profile name for snippets, and sign-out.
- * (Design C's fuller settings — retention,
- * capture options — arrive with the slices that need them.)
+ * Settings (Design C grouped cards): the account header with
+ * avatar and Signed-in badge, the SYNC card (status + Sync now),
+ * the SNIPPETS card ({myName} for fill-ins), and the ABOUT card.
+ * Only behaviour that exists is drawn — no mockup-only rows.
  */
 export default function SettingsScreen() {
   const { email, signOut, tokens } = useSession();
@@ -122,123 +122,183 @@ export default function SettingsScreen() {
     );
   };
 
+  const initial = (email ?? '').trim().charAt(0).toUpperCase() || '?';
+  const statusLine =
+    `${clipCount === null ? '…' : `${clipCount} clip${clipCount === 1 ? '' : 's'}`}` +
+    `${lastRev !== null && lastRev > 0 ? ` · sync position ${lastRev}` : ''}` +
+    `${pendingCount > 0 ? ` · ${pendingCount} waiting to sync` : ''}`;
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScrollView contentContainerStyle={styles.content}>
           <ThemedText type="title">Settings</ThemedText>
 
-          <View style={styles.section}>
-            <ThemedText type="smallBold" themeColor="textSecondary">
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
               ACCOUNT
             </ThemedText>
-            <ThemedText>{email ?? ''}</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Same account as ClipKeep on your Mac.
-            </ThemedText>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <View style={styles.accountRow}>
+                <View style={[styles.avatar, { backgroundColor: theme.primary }]}>
+                  <ThemedText style={[styles.avatarLetter, { color: theme.onPrimary }]}>
+                    {initial}
+                  </ThemedText>
+                </View>
+                <View style={styles.cardText}>
+                  <ThemedText style={styles.rowTitle} numberOfLines={1}>
+                    {email ?? ''}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Same account as ClipKeep on your Mac.
+                  </ThemedText>
+                </View>
+                <View style={[styles.badge, { backgroundColor: theme.badgeBg }]}>
+                  <ThemedText style={[styles.badgeText, { color: theme.badgeText }]}>
+                    SIGNED IN
+                  </ThemedText>
+                </View>
+              </View>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <Pressable
+                onPress={confirmSignOut}
+                style={({ pressed }) => [styles.cardRow, pressed && styles.pressed]}>
+                <View style={styles.cardText}>
+                  <ThemedText style={[styles.rowTitle, { color: theme.danger }]}>
+                    Sign out
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Sync pauses on this device until you sign back in
+                  </ThemedText>
+                </View>
+                <ThemedText type="subtitle" themeColor="textSecondary">
+                  ›
+                </ThemedText>
+              </Pressable>
+            </ThemedView>
           </View>
 
-          <View style={styles.section}>
-            <ThemedText type="smallBold" themeColor="textSecondary">
-              ON THIS PHONE
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
+              SYNC
             </ThemedText>
-            <ThemedText type="small">
-              {clipCount === null ? '…' : `${clipCount} clip${clipCount === 1 ? '' : 's'}`}
-              {lastRev !== null && lastRev > 0 ? ` · sync position ${lastRev}` : ''}
-              {pendingCount > 0 ? ` · ${pendingCount} waiting to sync` : ''}
-            </ThemedText>
-            {note ? <ThemedText type="small">{note}</ThemedText> : null}
-            <Pressable
-              onPress={syncNow}
-              disabled={syncing}
-              style={({ pressed }) => [
-                styles.secondaryButton,
-                { borderColor: theme.border },
-                pressed && styles.pressed,
-              ]}>
-              {syncing ? (
-                <ActivityIndicator />
-              ) : (
-                <ThemedText type="smallBold">Sync now</ThemedText>
-              )}
-            </Pressable>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <Pressable
+                onPress={syncNow}
+                disabled={syncing}
+                style={({ pressed }) => [styles.cardRow, pressed && styles.pressed]}>
+                <View style={styles.cardText}>
+                  <ThemedText style={styles.rowTitle}>Sync now</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {statusLine}
+                  </ThemedText>
+                </View>
+                {syncing ? (
+                  <ActivityIndicator color={theme.primary} />
+                ) : (
+                  <ThemedText type="subtitle" themeColor="textSecondary">
+                    ›
+                  </ThemedText>
+                )}
+              </Pressable>
+              {note ? (
+                <>
+                  <View style={[styles.divider, { backgroundColor: theme.border }]} />
+                  <ThemedText type="small" style={styles.noteText}>
+                    {note}
+                  </ThemedText>
+                </>
+              ) : null}
+            </ThemedView>
           </View>
 
-          <View style={styles.section}>
-            <ThemedText type="smallBold" themeColor="textSecondary">
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
               SNIPPETS
             </ThemedText>
-            <TextInput
-              value={snippetName}
-              onChangeText={setSnippetNameState}
-              onBlur={saveSnippetName}
-              onSubmitEditing={saveSnippetName}
-              placeholder="Your name"
-              placeholderTextColor={theme.textSecondary}
-              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-              autoCapitalize="words"
-              autoCorrect={false}
-              returnKeyType="done"
-            />
-            <ThemedText type="small" themeColor="textSecondary">
-              Fills {'{myName}'} in your snippets automatically. Kept on this phone only.
-            </ThemedText>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <TextInput
+                value={snippetName}
+                onChangeText={setSnippetNameState}
+                onBlur={saveSnippetName}
+                onSubmitEditing={saveSnippetName}
+                placeholder="Your name"
+                placeholderTextColor={theme.textSecondary}
+                style={[
+                  styles.input,
+                  {
+                    color: theme.text,
+                    borderColor: theme.border,
+                    backgroundColor: theme.background,
+                  },
+                ]}
+                autoCapitalize="words"
+                autoCorrect={false}
+                returnKeyType="done"
+              />
+              <ThemedText type="small" themeColor="textSecondary">
+                Fills {'{myName}'} in your snippets automatically. Kept on this phone only.
+              </ThemedText>
+            </ThemedView>
           </View>
 
-          <View style={styles.section}>
-            <ThemedText type="smallBold" themeColor="textSecondary">
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
               ABOUT
             </ThemedText>
-            <View style={styles.aboutRow}>
-              <Image source={require('@/assets/images/icon.png')} style={styles.aboutLogo} />
-              <View style={styles.aboutText}>
-                <ThemedText type="smallBold">ClipKeep</ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
-                  Clipboard history and snippets, synced across your devices.
-                </ThemedText>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <View style={styles.aboutRow}>
+                <Image source={require('@/assets/images/icon.png')} style={styles.aboutLogo} />
+                <View style={styles.cardText}>
+                  <ThemedText style={styles.rowTitle}>ClipKeep</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Clipboard history and snippets, synced across your devices.
+                  </ThemedText>
+                </View>
               </View>
-            </View>
-            <ThemedText type="small">
-              Version {APP_VERSION}
-              {Updates.channel ? ` · ${Updates.channel} channel` : ''}
-            </ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {UPDATE_LINE}
-            </ThemedText>
-            <ThemedText type="small">Built by Femi Sowemimo · StarterDev</ThemedText>
-            <Pressable onPress={() => Linking.openURL('https://starterdev.com')}>
-              <ThemedText type="smallBold" style={{ color: theme.brand }}>
-                starterdev.com
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <ThemedText type="small">
+                Version {APP_VERSION}
+                {Updates.channel ? ` · ${Updates.channel} channel` : ''}
               </ThemedText>
-            </Pressable>
-            <Pressable
-              onPress={() => Linking.openURL('https://github.com/femisowems/clipkeep-mobile')}>
-              <ThemedText type="smallBold" style={{ color: theme.brand }}>
-                ClipKeep on GitHub
+              <ThemedText type="small" themeColor="textSecondary">
+                {UPDATE_LINE}
               </ThemedText>
-            </Pressable>
-            <Pressable
-              onPress={() => Linking.openURL('https://femisowems.github.io/clipkeep/privacy.html')}>
-              <ThemedText type="smallBold" style={{ color: theme.brand }}>
-                Privacy policy
-              </ThemedText>
-            </Pressable>
+              <ThemedText type="small">Built by Femi Sowemimo · StarterDev</ThemedText>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <LinkRow label="starterdev.com" url="https://starterdev.com" />
+              <LinkRow label="ClipKeep on GitHub" url="https://github.com/femisowems/clipkeep-mobile" />
+              <LinkRow
+                label="Privacy policy"
+                url="https://femisowems.github.io/clipkeep/privacy.html"
+                last
+              />
+            </ThemedView>
           </View>
-
-          <Pressable
-            onPress={confirmSignOut}
-            style={({ pressed }) => [
-              styles.signOutButton,
-              { backgroundColor: theme.danger },
-              pressed && styles.pressed,
-            ]}>
-            <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
-              Sign out
-            </ThemedText>
-          </Pressable>
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
+  );
+}
+
+function LinkRow({ label, url, last }: { label: string; url: string; last?: boolean }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={() => Linking.openURL(url)}
+      style={({ pressed }) => [
+        styles.linkRow,
+        !last && styles.linkRowDivider,
+        !last && { borderBottomColor: theme.border },
+        pressed && styles.pressed,
+      ]}>
+      <ThemedText type="smallBold" style={[styles.cardText, { color: theme.brand }]}>
+        {label}
+      </ThemedText>
+      <ThemedText type="subtitle" themeColor="textSecondary">
+        ›
+      </ThemedText>
+    </Pressable>
   );
 }
 
@@ -250,29 +310,46 @@ const styles = StyleSheet.create({
     gap: Spacing.four,
     paddingBottom: BottomTabInset + Spacing.three,
   },
-  section: { gap: Spacing.two },
-  aboutRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  aboutLogo: { width: 46, height: 46, borderRadius: 11 },
-  aboutText: { flex: 1 },
+  group: { gap: Spacing.two },
+  groupLabel: { ...TypeScale.sectionLabel, textTransform: 'uppercase' },
+  card: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: Spacing.three,
+    gap: Spacing.two + 2,
+  },
+  cardText: { flex: 1 },
+  rowTitle: { ...TypeScale.rowTitle },
+  divider: { height: 1 },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarLetter: { fontSize: 18, fontWeight: '800' },
+  badge: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  cardRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  noteText: { lineHeight: 19 },
   input: {
     borderWidth: 1,
     borderRadius: 10,
-    fontFamily: Fonts.sans,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 9,
     fontSize: 14,
+    fontFamily: Fonts.sans,
   },
-  secondaryButton: {
-    borderRadius: 12,
-    paddingVertical: 12,
+  aboutRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
+  aboutLogo: { width: 46, height: 46, borderRadius: 11 },
+  linkRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    marginTop: Spacing.one,
+    gap: Spacing.three,
+    paddingVertical: 6,
   },
-  signOutButton: {
-    borderRadius: 12,
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
+  linkRowDivider: { borderBottomWidth: 1, paddingBottom: 10, marginBottom: 4 },
   pressed: { opacity: 0.75 },
 });
