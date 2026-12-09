@@ -7,6 +7,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Text,
   TextInput,
   View,
 } from 'react-native';
@@ -286,10 +287,10 @@ export default function GalleryScreen() {
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <Image source={require('@/assets/images/icon.png')} style={styles.logoMark} />
-            <View style={styles.wordmarkRow}>
-              <ThemedText style={styles.wordmark}>Clip</ThemedText>
-              <ThemedText style={[styles.wordmark, { color: theme.brand }]}>Keep</ThemedText>
-            </View>
+            <ThemedText numberOfLines={1} adjustsFontSizeToFit style={styles.wordmark}>
+              Clip
+              <Text style={{ color: theme.brand }}>Keep</Text>
+            </ThemedText>
           </View>
           <View style={styles.headerRight}>
             <View
@@ -659,7 +660,6 @@ const styles = StyleSheet.create({
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   logoMark: { width: 22, height: 22, borderRadius: 6 },
-  wordmarkRow: { flexDirection: 'row' },
   wordmark: { fontFamily: FontFamilies.wordmark, fontSize: 17 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   pill: {
