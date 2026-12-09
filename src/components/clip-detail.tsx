@@ -312,14 +312,14 @@ export function ClipDetail({
                   onChangeText={setNewBoardName}
                   placeholder="New board name"
                   placeholderTextColor={theme.textSecondary}
-                  style={[styles.newBoardInput, { color: theme.text }]}
+                  style={[styles.newBoardInput, { color: theme.text, borderColor: theme.border }]}
                   returnKeyType="done"
                   onSubmitEditing={createBoard}
                 />
                 <Pressable
                   onPress={createBoard}
                   style={({ pressed }) => [styles.newBoardButton, pressed && styles.pressed]}>
-                  <ThemedText type="smallBold" style={styles.primaryButtonText}>
+                  <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
                     Add
                   </ThemedText>
                 </Pressable>
@@ -332,7 +332,7 @@ export function ClipDetail({
               <Pressable
                 onPress={useSnippet}
                 style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
-                <ThemedText type="smallBold" style={styles.primaryButtonText} numberOfLines={1} adjustsFontSizeToFit>
+                <ThemedText type="smallBold" style={{ color: theme.onPrimary }} numberOfLines={1} adjustsFontSizeToFit>
                   {copied ? 'Copied ✓' : snippetAsked.length > 0 ? 'Fill in' : 'Copy'}
                 </ThemedText>
               </Pressable>
@@ -340,14 +340,18 @@ export function ClipDetail({
               <Pressable
                 onPress={copy}
                 style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
-                <ThemedText type="smallBold" style={styles.primaryButtonText} numberOfLines={1} adjustsFontSizeToFit>
+                <ThemedText type="smallBold" style={{ color: theme.onPrimary }} numberOfLines={1} adjustsFontSizeToFit>
                   {copied ? 'Copied ✓' : 'Copy'}
                 </ThemedText>
               </Pressable>
             ) : null}
             <Pressable
               onPress={() => onMutate({ pinned: !clip.pinned })}
-              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                { borderColor: theme.border },
+                pressed && styles.pressed,
+              ]}>
               <ThemedText type="smallBold" numberOfLines={1}>{clip.pinned ? 'Unpin' : 'Pin'}</ThemedText>
             </Pressable>
             {(clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
@@ -355,20 +359,25 @@ export function ClipDetail({
                 onPress={() => onMutate({ isSnippet: !clip.isSnippet })}
                 style={({ pressed }) => [
                   styles.secondaryButton,
-                  clip.isSnippet && styles.snippetButtonActive,
+                  { borderColor: theme.border },
+                  clip.isSnippet && { borderColor: theme.snippet },
                   pressed && styles.pressed,
                 ]}>
                 <ThemedText
                   type="smallBold"
                   numberOfLines={1}
-                  style={clip.isSnippet ? styles.snippetLabelActive : undefined}>
+                  style={clip.isSnippet ? { color: theme.snippet } : undefined}>
                   Snippet
                 </ThemedText>
               </Pressable>
             ) : null}
             <Pressable
               onPress={() => setPickerOpen((open) => !open)}
-              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                { borderColor: theme.border },
+                pressed && styles.pressed,
+              ]}>
               <ThemedText type="smallBold" numberOfLines={1}>Board</ThemedText>
             </Pressable>
             <Pressable
@@ -381,11 +390,12 @@ export function ClipDetail({
               }}
               style={({ pressed }) => [
                 confirmingDelete ? styles.deleteArmedButton : styles.secondaryButton,
+                { borderColor: theme.border, backgroundColor: confirmingDelete ? theme.danger : undefined },
                 pressed && styles.pressed,
               ]}>
               <ThemedText
                 type="smallBold"
-                style={confirmingDelete ? styles.primaryButtonText : styles.deleteLabel}>
+                style={{ color: confirmingDelete ? theme.onPrimary : theme.danger }}>
                 {confirmingDelete ? 'Confirm delete' : 'Delete'}
               </ThemedText>
             </Pressable>
@@ -481,7 +491,6 @@ const styles = StyleSheet.create({
   newBoardInput: {
     flex: 1,
     borderWidth: 1,
-    borderColor: '#88888855',
     borderRadius: 10,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 9,
@@ -506,21 +515,15 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     alignItems: 'center',
   },
-  primaryButtonText: { color: '#FFFFFF' },
   secondaryButton: {
     flex: 1,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#88888855',
   },
-  snippetButtonActive: { borderColor: '#D97706' },
-  snippetLabelActive: { color: '#D97706' },
-  deleteLabel: { color: '#C0392B' },
   deleteArmedButton: {
     flex: 1,
-    backgroundColor: '#C0392B',
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',

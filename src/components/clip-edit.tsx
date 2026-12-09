@@ -151,16 +151,16 @@ export function ClipEdit({
                     <Pressable
                       key={name}
                       onPress={() => insertAtCursor(`{${name}}`)}
-                      style={({ pressed }) => [styles.chip, pressed && styles.pressed]}>
-                      <ThemedText type="smallBold" style={styles.chipLabel}>
+                      style={({ pressed }) => [styles.chip, { borderColor: theme.snippet }, pressed && styles.pressed]}>
+                      <ThemedText type="smallBold" style={{ color: theme.snippet }}>
                         {`{${name}}`}
                       </ThemedText>
                     </Pressable>
                   ))}
                   <Pressable
                     onPress={() => setCustomOpen((open) => !open)}
-                    style={({ pressed }) => [styles.chip, pressed && styles.pressed]}>
-                    <ThemedText type="smallBold" style={styles.chipLabel}>
+                    style={({ pressed }) => [styles.chip, { borderColor: theme.snippet }, pressed && styles.pressed]}>
+                    <ThemedText type="smallBold" style={{ color: theme.snippet }}>
                       Custom…
                     </ThemedText>
                   </Pressable>
@@ -176,7 +176,7 @@ export function ClipEdit({
                         }}
                         placeholder="word"
                         placeholderTextColor={theme.textSecondary}
-                        style={[styles.customInput, { color: theme.text }]}
+                        style={[styles.customInput, { color: theme.text, borderColor: theme.border }]}
                         autoCapitalize="none"
                         autoCorrect={false}
                         returnKeyType="next"
@@ -184,7 +184,7 @@ export function ClipEdit({
                       <Pressable
                         onPress={insertCustom}
                         style={({ pressed }) => [styles.insertButton, pressed && styles.pressed]}>
-                        <ThemedText type="smallBold" style={styles.primaryButtonText}>
+                        <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
                           Insert
                         </ThemedText>
                       </Pressable>
@@ -197,14 +197,14 @@ export function ClipEdit({
                       }}
                       placeholder="Default if left blank (optional)"
                       placeholderTextColor={theme.textSecondary}
-                      style={[styles.customInput, { color: theme.text }]}
+                      style={[styles.customInput, { color: theme.text, borderColor: theme.border }]}
                       autoCapitalize="none"
                       autoCorrect={false}
                       returnKeyType="done"
                       onSubmitEditing={insertCustom}
                     />
                     {customError ? (
-                      <ThemedText type="small" style={styles.errorText}>
+                      <ThemedText type="small" style={{ color: theme.danger }}>
                         Word: letters, digits and underscores only. Default: anything except
                         braces.
                       </ThemedText>
@@ -224,7 +224,7 @@ export function ClipEdit({
                 autoFocus
                 placeholder="Clip text"
                 placeholderTextColor={theme.textSecondary}
-                style={[styles.input, { color: theme.text }]}
+                style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                 textAlignVertical="top"
               />
               <ThemedText type="small" themeColor="textSecondary">
@@ -261,15 +261,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 7,
     borderWidth: 1,
-    borderColor: '#D97706',
   },
-  chipLabel: { color: '#D97706' },
   customBlock: { gap: Spacing.one, marginTop: Spacing.one },
   customRow: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center' },
   customInput: {
     flex: 1,
     borderWidth: 1,
-    borderColor: '#88888855',
     borderRadius: 10,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 9,
@@ -282,11 +279,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     alignItems: 'center',
   },
-  primaryButtonText: { color: '#FFFFFF' },
-  errorText: { color: '#C0392B' },
   input: {
     borderWidth: 1,
-    borderColor: '#88888855',
     borderRadius: 10,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 10,

@@ -17,7 +17,7 @@ import { ClipTile } from '@/components/clip-tile';
 import { BRAND_ACCENT } from '@/components/sign-in';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Spacing } from '@/constants/theme';
+import { BoardCoverColors, CardActiveRing, CardColors, Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
 import { captureClipboard, captureSharedImage, captureSharedText } from '@/lib/capture';
@@ -44,11 +44,11 @@ import type { StoredClip } from '@/lib/types';
  * Roadmap #8 adds the fourth summary card: the Snippets filter.
  */
 
-const CARD_ALL = '#E4572E';
-const CARD_PINNED = '#0E7C6F';
-const CARD_BOARDS = '#5B5BD6';
-const CARD_SNIPPETS = '#D97706';
-const BOARD_COVER_COLORS = ['#E4572E', '#0E7C6F', '#5B5BD6', '#E8912D', '#8B5CF6', '#0F766E'];
+const CARD_ALL = CardColors.all;
+const CARD_PINNED = CardColors.pinned;
+const CARD_BOARDS = CardColors.boards;
+const CARD_SNIPPETS = CardColors.snippets;
+const BOARD_COVER_COLORS = BoardCoverColors;
 
 function coverColor(name: string): string {
   let sum = 0;
@@ -346,7 +346,7 @@ export default function GalleryScreen() {
         ) : null}
 
         {error ? (
-          <ThemedText type="small" style={styles.error}>
+          <ThemedText type="small" style={[styles.error, { color: theme.danger }]}>
             {error}
           </ThemedText>
         ) : null}
@@ -357,7 +357,7 @@ export default function GalleryScreen() {
               <Pressable key={b.name} onPress={() => openBoard(b.name)}>
                 <View style={styles.boardRowItem}>
                   <View style={[styles.boardCover, { backgroundColor: coverColor(b.name) }]}>
-                    <ThemedText type="subtitle" style={styles.boardCoverLetter}>
+                    <ThemedText type="subtitle" style={{ color: theme.onPrimary }}>
                       {b.name.charAt(0).toUpperCase()}
                     </ThemedText>
                   </View>
@@ -382,7 +382,7 @@ export default function GalleryScreen() {
                   onChangeText={setNewBoardName}
                   placeholder="Board name"
                   placeholderTextColor={theme.textSecondary}
-                  style={[styles.newBoardInput, { color: theme.text }]}
+                  style={[styles.newBoardInput, { color: theme.text, borderColor: theme.border }]}
                   returnKeyType="done"
                   onSubmitEditing={createBoard}
                   autoFocus
@@ -390,7 +390,7 @@ export default function GalleryScreen() {
                 <Pressable
                   onPress={createBoard}
                   style={({ pressed }) => [styles.newBoardButton, pressed && styles.pressed]}>
-                  <ThemedText type="smallBold" style={styles.captureLabel}>
+                  <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
                     Add
                   </ThemedText>
                 </Pressable>
@@ -467,12 +467,13 @@ export default function GalleryScreen() {
             disabled={capturing}
             style={({ pressed }) => [
               styles.captureButton,
+              { backgroundColor: theme.primary },
               (pressed || capturing) && styles.pressed,
             ]}>
             {capturing ? (
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={theme.onPrimary} />
             ) : (
-              <ThemedText type="smallBold" style={styles.captureLabel}>
+              <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
                 ＋ Save current clipboard
               </ThemedText>
             )}
@@ -504,11 +505,12 @@ function SummaryCard({
   active: boolean;
   onPress: () => void;
 }) {
+  const theme = useTheme();
   return (
     <Pressable onPress={onPress} style={styles.cardPressable}>
       <View style={[styles.card, { backgroundColor: color }, active && styles.cardActive]}>
-        <ThemedText style={styles.cardCount}>{count}</ThemedText>
-        <ThemedText style={styles.cardLabel}>{label}</ThemedText>
+        <ThemedText style={[styles.cardCount, { color: theme.onPrimary }]}>{count}</ThemedText>
+        <ThemedText style={[styles.cardLabel, { color: theme.onPrimary }]}>{label}</ThemedText>
       </View>
     </Pressable>
   );
@@ -534,7 +536,7 @@ const styles = StyleSheet.create({
     height: 44,
     gap: Spacing.two,
   },
-  searchInput: { flex: 1, fontSize: 15, height: '100%' },
+  searchInput: { flex: 1, fontSize: 15, height: '100%', fontFamily: Fonts.sans },
   cards: {
     flexDirection: 'row',
     gap: 9,
@@ -543,9 +545,9 @@ const styles = StyleSheet.create({
   },
   cardPressable: { flex: 1 },
   card: { borderRadius: 16, minHeight: 64, paddingVertical: 11, paddingHorizontal: 12 },
-  cardActive: { borderWidth: 2, borderColor: '#12211D55' },
-  cardCount: { color: '#FFFFFF', fontSize: 19, fontWeight: '800', lineHeight: 21 },
-  cardLabel: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700', opacity: 0.92 },
+  cardActive: { borderWidth: 2, borderColor: CardActiveRing },
+  cardCount: { fontSize: 19, fontWeight: '800', lineHeight: 21 },
+  cardLabel: { fontSize: 11.5, fontWeight: '700', opacity: 0.92 },
   boardBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -561,17 +563,15 @@ const styles = StyleSheet.create({
     gap: Spacing.one,
   },
   captureButton: {
-    backgroundColor: '#0E7C6F',
     borderRadius: 16,
     minHeight: 52,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  captureLabel: { color: '#FFFFFF' },
   note: { textAlign: 'center' },
   pressed: { opacity: 0.75 },
-  error: { color: '#C0392B', paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  error: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   grid: {
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.three,
@@ -593,15 +593,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  boardCoverLetter: { color: '#FFFFFF' },
   boardRowText: { flex: 1, gap: 2 },
   newBoardLink: { paddingVertical: Spacing.two },
   newBoardRow: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center', paddingVertical: Spacing.two },
   newBoardInput: {
     flex: 1,
     borderWidth: 1,
-    borderColor: '#88888855',
     borderRadius: 10,
+    fontFamily: Fonts.sans,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 9,
     fontSize: 14,

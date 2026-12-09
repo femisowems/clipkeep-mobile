@@ -148,7 +148,7 @@ export function SnippetFill({
                   }}
                   placeholder={p.def ?? `{${p.name}}`}
                   placeholderTextColor={theme.textSecondary}
-                  style={[styles.input, { color: theme.text }]}
+                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                   autoFocus={index === 0}
                   returnKeyType="done"
                 />
@@ -163,7 +163,7 @@ export function SnippetFill({
                 <ThemedText selectable style={styles.previewText}>
                   {segments.map((segment, i) =>
                     segment.literal ? (
-                      <Text key={i} style={styles.literalText}>
+                      <Text key={i} style={[styles.literalText, { color: theme.snippet }]}>
                         {segment.text}
                       </Text>
                     ) : (
@@ -183,7 +183,7 @@ export function SnippetFill({
             <Pressable
               onPress={copy}
               style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
-              <ThemedText type="smallBold" style={styles.primaryButtonText}>
+              <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
                 {copied ? 'Copied ✓' : 'Copy finished text'}
               </ThemedText>
             </Pressable>
@@ -208,7 +208,6 @@ const styles = StyleSheet.create({
   field: { gap: Spacing.one },
   input: {
     borderWidth: 1,
-    borderColor: '#88888855',
     borderRadius: 10,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 9,
@@ -216,7 +215,7 @@ const styles = StyleSheet.create({
   },
   preview: { borderRadius: 12, padding: Spacing.three },
   previewText: { fontSize: 15, lineHeight: 22 },
-  literalText: { color: '#D97706', fontWeight: '700' },
+  literalText: { fontWeight: '700' },
   actions: { padding: Spacing.three },
   primaryButton: {
     backgroundColor: BRAND_ACCENT,
@@ -224,6 +223,5 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     alignItems: 'center',
   },
-  primaryButtonText: { color: '#FFFFFF' },
   pressed: { opacity: 0.75 },
 });

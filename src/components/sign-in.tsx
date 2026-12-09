@@ -142,7 +142,7 @@ export function SignInScreen() {
           )}
 
           {error ? (
-            <ThemedText type="small" style={styles.error}>
+            <ThemedText type="small" style={{ color: theme.danger }}>
               {error}
             </ThemedText>
           ) : null}
@@ -156,9 +156,9 @@ export function SignInScreen() {
               (step === 'email' ? !email.trim() : !code.trim()) && styles.disabled,
             ]}>
             {busy ? (
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={theme.onPrimary} />
             ) : (
-              <ThemedText type="smallBold" style={styles.primaryButtonText}>
+              <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
                 {step === 'email' ? 'Email me a code' : 'Sign in'}
               </ThemedText>
             )}
@@ -228,14 +228,12 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     fontSize: 16,
   },
-  error: { color: '#C0392B' },
   primaryButton: {
     backgroundColor: BRAND_ACCENT,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
   },
-  primaryButtonText: { color: '#FFFFFF' },
   pressed: { opacity: 0.75 },
   disabled: { opacity: 0.45 },
   linkRow: {
