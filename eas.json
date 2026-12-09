@@ -21,6 +21,13 @@
       },
       "autoIncrement": true,
       "channel": "production"
+    },
+    "simulator": {
+      "distribution": "internal",
+      "ios": {
+        "simulator": true
+      },
+      "channel": "preview"
     }
   },
   "cli": {
