@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { Platform } from 'react-native';
 
-import type { TokenProvider } from './api';
+import { deleteAccount as deleteAccountRequest, type TokenProvider } from './api';
 import {
   accessTokenStale,
   AuthError,
@@ -64,6 +64,10 @@ interface SessionContextValue {
    *  backing out simply never completes — nothing throws for it. */
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Delete the account (and its cloud library) on the server,
+   *  then end the session locally. Throws when the server call
+   *  fails — the session then stays exactly as it was. */
+  deleteAccount: () => Promise<void>;
   /** The API layer's token source (stable identity). */
   tokens: TokenProvider;
 }
@@ -297,6 +301,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await drop();
   }, [drop]);
 
+  const deleteAccount = useCallback(async () => {
+    // The server-side deletion lands first; only then does the
+    // local session end (same wipe + drop as sign-out, minus
+    // the token revoke — the account, and its tokens, are
+    // already gone). If the request throws, nothing local is
+    // touched and the user stays signed in.
+    await deleteAccountRequest(tokens);
+    await wipeLocalStore();
+    await drop();
+  }, [tokens, drop]);
+
   const value = useMemo<SessionContextValue>(
     () => ({
       status,
@@ -306,9 +321,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       cancelEmailOtp,
       signInWithGoogle,
       signOut,
+      deleteAccount,
       tokens,
     }),
-    [status, email, beginEmailOtp, completeEmailOtp, cancelEmailOtp, signInWithGoogle, signOut, tokens],
+    [
+      status,
+      email,
+      beginEmailOtp,
+      completeEmailOtp,
+      cancelEmailOtp,
+      signInWithGoogle,
+      signOut,
+      deleteAccount,
+      tokens,
+    ],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

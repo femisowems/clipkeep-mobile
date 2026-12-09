@@ -6,9 +6,11 @@ import {
   Alert,
   Image,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   TextInput,
   View,
 } from 'react-native';
@@ -19,7 +21,25 @@ import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Fonts, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
-import { countClips, countPendingPush, getLastRev, getSnippetName, setSnippetName } from '@/lib/db';
+import {
+  clearAllHistory,
+  countClips,
+  countPendingPush,
+  enforceHistoryLimit,
+  getExcludeCredentials,
+  getHistoryLimit,
+  getLastRev,
+  getSecretsLocalOnly,
+  getSkipDuplicates,
+  getSnippetName,
+  getSyncEnabled,
+  setExcludeCredentials,
+  setHistoryLimit,
+  setSecretsLocalOnly,
+  setSkipDuplicates,
+  setSnippetName,
+  setSyncEnabled,
+} from '@/lib/db';
 import { useSession } from '@/lib/session';
 
 /**
@@ -41,14 +61,25 @@ const UPDATE_LINE = ((): string => {
   return `Update ${Updates.updateId.slice(0, 8)}${when ? ` · ${when}` : ''}`;
 })();
 
+const HISTORY_LIMIT_OPTIONS: { label: string; value: number }[] = [
+  { label: 'Forever', value: 0 },
+  { label: '1000', value: 1000 },
+  { label: '500', value: 500 },
+  { label: '100', value: 100 },
+];
+
 /**
  * Settings (Design C grouped cards): the account header with
- * avatar and Signed-in badge, the SYNC card (status + Sync now),
- * the SNIPPETS card ({myName} for fill-ins), and the ABOUT card.
- * Only behaviour that exists is drawn — no mockup-only rows.
+ * avatar and Signed-in badge, the SYNC card (master toggle +
+ * Sync now), the CAPTURE card (share-sheet status, duplicate
+ * skipping), the PRIVACY card (sensitive clips, password
+ * exclusion), the HISTORY card (limit + clear), the SNIPPETS
+ * card ({myName} for fill-ins), and the ABOUT card. Every row
+ * here controls real behaviour — the toggles persist to the
+ * meta store and the capture/sync paths read them.
  */
 export default function SettingsScreen() {
-  const { email, signOut, tokens } = useSession();
+  const { email, signOut, deleteAccount, tokens } = useSession();
   const theme = useTheme();
   const [clipCount, setClipCount] = useState<number | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
@@ -56,6 +87,14 @@ export default function SettingsScreen() {
   const [syncing, setSyncing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [snippetName, setSnippetNameState] = useState('');
+  const [syncEnabled, setSyncEnabledState] = useState(true);
+  const [skipDuplicates, setSkipDuplicatesState] = useState(true);
+  const [secretsLocalOnly, setSecretsLocalOnlyState] = useState(true);
+  const [excludeCredentials, setExcludeCredentialsState] = useState(false);
+  const [historyLimit, setHistoryLimitState] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  const [accountNote, setAccountNote] = useState<string | null>(null);
+  const [historyNote, setHistoryNote] = useState<string | null>(null);
 
   const reloadStats = useCallback(async () => {
     const [count, rev, pending] = await Promise.all([countClips(), getLastRev(), countPendingPush()]);
@@ -67,17 +106,27 @@ export default function SettingsScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [count, rev, pending, name] = await Promise.all([
+      const [count, rev, pending, name, sync, skip, secrets, exclude, limit] = await Promise.all([
         countClips(),
         getLastRev(),
         countPendingPush(),
         getSnippetName(),
+        getSyncEnabled(),
+        getSkipDuplicates(),
+        getSecretsLocalOnly(),
+        getExcludeCredentials(),
+        getHistoryLimit(),
       ]);
       if (cancelled) return;
       setClipCount(count);
       setLastRev(rev);
       setPendingCount(pending);
       setSnippetNameState(name);
+      setSyncEnabledState(sync);
+      setSkipDuplicatesState(skip);
+      setSecretsLocalOnlyState(secrets);
+      setExcludeCredentialsState(exclude);
+      setHistoryLimitState(limit);
     })();
     return () => {
       cancelled = true;
@@ -89,6 +138,13 @@ export default function SettingsScreen() {
   };
 
   const syncNow = async () => {
+    // Read the stored preference, not the toggle's state: the
+    // turn-sync-on handler calls this in the same tick it flips
+    // the toggle, before the new state has rendered.
+    if (!(await getSyncEnabled())) {
+      setNote('Sync is off — turn on “Sync with ClipKeep Cloud” above to sync.');
+      return;
+    }
     setSyncing(true);
     setNote(null);
     try {
@@ -111,6 +167,40 @@ export default function SettingsScreen() {
     }
   };
 
+  const applySyncEnabled = async (value: boolean) => {
+    setSyncEnabledState(value);
+    await setSyncEnabled(value);
+    if (value) {
+      // Turning sync back on drains whatever queued up locally.
+      void syncNow();
+    } else {
+      setNote('Sync is off. New clips stay on this phone until you turn it back on.');
+    }
+  };
+
+  const applyHistoryLimit = async (value: number) => {
+    setHistoryLimitState(value);
+    await setHistoryLimit(value);
+    if (value > 0) {
+      const trimmed = await enforceHistoryLimit(value);
+      if (trimmed > 0) {
+        // Best effort: the tombstones ride the next sync pass
+        // if this one can't run (offline, sync off).
+        try {
+          await pushPending(tokens);
+        } catch {
+          // Queued as dirty tombstones; nothing to report.
+        }
+        await reloadStats();
+        setHistoryNote(
+          `History trimmed — ${trimmed} oldest unpinned clip${trimmed === 1 ? '' : 's'} removed.`,
+        );
+        return;
+      }
+    }
+    setHistoryNote(null);
+  };
+
   const confirmSignOut = () => {
     Alert.alert(
       'Sign out?',
@@ -118,6 +208,90 @@ export default function SettingsScreen() {
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Sign out', style: 'destructive', onPress: () => signOut() },
+      ],
+    );
+  };
+
+  const runDeleteAccount = async () => {
+    setDeleting(true);
+    setAccountNote(null);
+    try {
+      await deleteAccount();
+      // The session drops to signed-out; this screen unmounts.
+    } catch {
+      setDeleting(false);
+      setAccountNote("Couldn't delete your account. Check your connection and try again.");
+    }
+  };
+
+  const confirmDeleteAccount = () => {
+    Alert.alert(
+      'Delete account?',
+      'This permanently deletes your ClipKeep account and every clip in the cloud — on your Mac and your other devices too. It cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Continue',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              'Are you absolutely sure?',
+              'Your account and its whole cloud library will be deleted now. There is no undo.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Delete my account',
+                  style: 'destructive',
+                  onPress: () => void runDeleteAccount(),
+                },
+              ],
+            );
+          },
+        },
+      ],
+    );
+  };
+
+  const runClearHistory = async () => {
+    setHistoryNote(null);
+    try {
+      const cleared = await clearAllHistory();
+      try {
+        await pushPending(tokens);
+      } catch {
+        // The tombstones stay dirty and push on the next pass.
+      }
+      await reloadStats();
+      setHistoryNote(
+        cleared > 0
+          ? `Cleared ${cleared} clip${cleared === 1 ? '' : 's'}. The deletions sync to your other devices.`
+          : 'Nothing to clear.',
+      );
+    } catch {
+      setHistoryNote("Couldn't clear your history. Try again.");
+    }
+  };
+
+  const confirmClearHistory = () => {
+    Alert.alert(
+      'Clear history?',
+      'This deletes every clip in your history — including pinned clips and snippets — on this phone and, once it syncs, on all your devices.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Continue',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert('Are you absolutely sure?', 'There is no undo.', [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Clear history',
+                style: 'destructive',
+                onPress: () => void runClearHistory(),
+              },
+            ]);
+          },
+        },
       ],
     );
   };
@@ -175,6 +349,35 @@ export default function SettingsScreen() {
                   ›
                 </ThemedText>
               </Pressable>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <Pressable
+                onPress={confirmDeleteAccount}
+                disabled={deleting}
+                style={({ pressed }) => [styles.cardRow, pressed && styles.pressed]}>
+                <View style={styles.cardText}>
+                  <ThemedText style={[styles.rowTitle, { color: theme.danger }]}>
+                    Delete account
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Permanently deletes your account and cloud library
+                  </ThemedText>
+                </View>
+                {deleting ? (
+                  <ActivityIndicator color={theme.danger} />
+                ) : (
+                  <ThemedText type="subtitle" themeColor="textSecondary">
+                    ›
+                  </ThemedText>
+                )}
+              </Pressable>
+              {accountNote ? (
+                <>
+                  <View style={[styles.divider, { backgroundColor: theme.border }]} />
+                  <ThemedText type="small" style={styles.noteText}>
+                    {accountNote}
+                  </ThemedText>
+                </>
+              ) : null}
             </ThemedView>
           </View>
 
@@ -183,6 +386,13 @@ export default function SettingsScreen() {
               SYNC
             </ThemedText>
             <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <ToggleRow
+                title="Sync with ClipKeep Cloud"
+                sub="Off: captures and changes stay on this phone only"
+                value={syncEnabled}
+                onValueChange={(value) => void applySyncEnabled(value)}
+              />
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <Pressable
                 onPress={syncNow}
                 disabled={syncing}
@@ -206,6 +416,122 @@ export default function SettingsScreen() {
                   <View style={[styles.divider, { backgroundColor: theme.border }]} />
                   <ThemedText type="small" style={styles.noteText}>
                     {note}
+                  </ThemedText>
+                </>
+              ) : null}
+            </ThemedView>
+          </View>
+
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
+              CAPTURE
+            </ThemedText>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <View style={styles.cardRow}>
+                <View style={styles.cardText}>
+                  <ThemedText style={styles.rowTitle}>Share to ClipKeep</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Save from any app via the share sheet
+                  </ThemedText>
+                </View>
+                <ThemedText type="smallBold" themeColor="textSecondary">
+                  {Platform.OS === 'android' ? 'On · via the share sheet' : 'Android only'}
+                </ThemedText>
+              </View>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <ToggleRow
+                title="Skip duplicates"
+                sub="Don't save a clip identical to your newest one"
+                value={skipDuplicates}
+                onValueChange={(value) => {
+                  setSkipDuplicatesState(value);
+                  void setSkipDuplicates(value);
+                }}
+              />
+            </ThemedView>
+          </View>
+
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
+              PRIVACY
+            </ThemedText>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <ToggleRow
+                title="Sensitive clips stay on this phone"
+                sub="Passwords, keys and cards detected at save time are marked and never sync"
+                value={secretsLocalOnly}
+                onValueChange={(value) => {
+                  setSecretsLocalOnlyState(value);
+                  void setSecretsLocalOnly(value);
+                }}
+              />
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <ToggleRow
+                title="Exclude password apps"
+                sub="Content that looks like a password isn't saved at all. Android doesn't reveal which app copied something, so ClipKeep recognises the password itself"
+                value={excludeCredentials}
+                onValueChange={(value) => {
+                  setExcludeCredentialsState(value);
+                  void setExcludeCredentials(value);
+                }}
+              />
+            </ThemedView>
+          </View>
+
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
+              HISTORY
+            </ThemedText>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <View style={styles.cardText}>
+                <ThemedText style={styles.rowTitle}>History limit</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Past the limit, the oldest unpinned clips are removed. Pinned clips are
+                  always kept
+                </ThemedText>
+              </View>
+              <View style={styles.chipRow}>
+                {HISTORY_LIMIT_OPTIONS.map((option) => {
+                  const selected = historyLimit === option.value;
+                  return (
+                    <Pressable
+                      key={option.label}
+                      onPress={() => void applyHistoryLimit(option.value)}
+                      style={[
+                        styles.chip,
+                        { borderColor: theme.border },
+                        selected && { backgroundColor: theme.primary, borderColor: theme.primary },
+                      ]}>
+                      <ThemedText
+                        type="smallBold"
+                        style={selected ? { color: theme.onPrimary } : undefined}>
+                        {option.label}
+                      </ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <Pressable
+                onPress={confirmClearHistory}
+                style={({ pressed }) => [styles.cardRow, pressed && styles.pressed]}>
+                <View style={styles.cardText}>
+                  <ThemedText style={[styles.rowTitle, { color: theme.danger }]}>
+                    Clear history
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Deletes every clip, on this phone and in the cloud
+                  </ThemedText>
+                </View>
+                <ThemedText type="subtitle" themeColor="textSecondary">
+                  ›
+                </ThemedText>
+              </Pressable>
+              {historyNote ? (
+                <>
+                  <View style={[styles.divider, { backgroundColor: theme.border }]} />
+                  <ThemedText type="small" style={styles.noteText}>
+                    {historyNote}
                   </ThemedText>
                 </>
               ) : null}
@@ -281,6 +607,35 @@ export default function SettingsScreen() {
   );
 }
 
+function ToggleRow({
+  title,
+  sub,
+  value,
+  onValueChange,
+}: {
+  title: string;
+  sub: string;
+  value: boolean;
+  onValueChange: (value: boolean) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.cardRow}>
+      <View style={styles.cardText}>
+        <ThemedText style={styles.rowTitle}>{title}</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          {sub}
+        </ThemedText>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onValueChange}
+        trackColor={{ false: theme.border, true: theme.primary }}
+      />
+    </View>
+  );
+}
+
 function LinkRow({ label, url, last }: { label: string; url: string; last?: boolean }) {
   const theme = useTheme();
   return (
@@ -334,6 +689,13 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
   cardRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   noteText: { lineHeight: 19 },
+  chipRow: { flexDirection: 'row', gap: Spacing.two, flexWrap: 'wrap' },
+  chip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
   input: {
     borderWidth: 1,
     borderRadius: 10,

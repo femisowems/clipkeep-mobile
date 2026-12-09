@@ -134,6 +134,7 @@ export function ClipTile({
   onActions,
   fresh = false,
   onFlashDone,
+  secret = false,
 }: {
   clip: StoredClip;
   tokens: TokenProvider;
@@ -143,6 +144,11 @@ export function ClipTile({
    *  plays the Design C flash (teal ring + tint fade) once. */
   fresh?: boolean;
   onFlashDone?: (id: string) => void;
+  /** True when capture-time detection marked this clip
+   *  sensitive: it lives on this phone only and never syncs.
+   *  The flag is a store column, not a record field, so the
+   *  Gallery passes it in from the secret id set. */
+  secret?: boolean;
 }) {
   const theme = useTheme();
   const imageUrl = useImageUrl(clip, tokens);
@@ -189,6 +195,13 @@ export function ClipTile({
               name={{ ios: 'pin.fill', android: 'push_pin', web: 'push_pin' }}
               size={11}
               tintColor={theme.primary}
+            />
+          ) : null}
+          {secret ? (
+            <SymbolView
+              name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+              size={11}
+              tintColor={theme.textSecondary}
             />
           ) : null}
           <View style={styles.kindSpacer} />

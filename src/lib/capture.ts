@@ -3,8 +3,20 @@ import { CryptoDigestAlgorithm, digest, randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { deviceId, insertLocalClip, latestClip, listPendingPush, rewriteClipPayload } from './db';
+import {
+  deviceId,
+  enforceHistoryLimit,
+  getExcludeCredentials,
+  getHistoryLimit,
+  getSecretsLocalOnly,
+  getSkipDuplicates,
+  insertLocalClip,
+  latestClip,
+  listPendingPush,
+  rewriteClipPayload,
+} from './db';
 import { isHexColor } from './format';
+import { detectSecret } from './secrets';
 import type { ClipRecord, StoredClip } from './types';
 
 /**
@@ -18,9 +30,10 @@ import type { ClipRecord, StoredClip } from './types';
  */
 
 export type CaptureResult =
-  | { status: 'saved'; clip: StoredClip }
+  | { status: 'saved'; clip: StoredClip; secret?: boolean }
   | { status: 'duplicate' }
   | { status: 'empty' }
+  | { status: 'excluded'; message: string }
   | { status: 'failed'; message: string };
 
 function nowSeconds(): number {
@@ -191,13 +204,40 @@ function sameContent(a: ClipRecord, b: ClipRecord): boolean {
   return a.text === b.text;
 }
 
-/** Save a record unless it's identical to the newest clip. */
+/** Save a record through the Settings gates, in order:
+ *  duplicate-skipping (unless the user turned it off), then
+ *  the Privacy card — a detected credential is refused
+ *  outright when "Exclude passwords" is on, and any detected
+ *  secret is stored marked secret (this phone only) when
+ *  "Sensitive clips stay on this phone" is on — then the
+ *  history limit trims the oldest unpinned clips. Detection
+ *  only sees text; an image's bytes carry nothing to scan. */
 export async function saveRecord(record: ClipRecord): Promise<CaptureResult> {
-  const latest = await latestClip();
-  if (latest && sameContent(latest, record)) return { status: 'duplicate' };
+  if (await getSkipDuplicates()) {
+    const latest = await latestClip();
+    if (latest && sameContent(latest, record)) return { status: 'duplicate' };
+  }
+  let secret = false;
+  if (record.text) {
+    const match = detectSecret(record.text);
+    if (match) {
+      if (match.kind === 'credential' && (await getExcludeCredentials())) {
+        return {
+          status: 'excluded',
+          message: 'That looks like a password or key — not saved. (Settings → Privacy)',
+        };
+      }
+      if (await getSecretsLocalOnly()) secret = true;
+    }
+  }
   const stored: StoredClip = { ...record, rev: 0, serverUpdatedAt: 0 };
-  await insertLocalClip(stored);
-  return { status: 'saved', clip: stored };
+  await insertLocalClip(stored, secret);
+  try {
+    await enforceHistoryLimit(await getHistoryLimit());
+  } catch {
+    // Retention is housekeeping; it never fails a save.
+  }
+  return { status: 'saved', clip: stored, secret };
 }
 
 /** The Save-clipboard tap: string content first, image second

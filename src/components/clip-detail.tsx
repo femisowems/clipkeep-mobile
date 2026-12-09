@@ -56,12 +56,16 @@ export function ClipDetail({
   boards,
   onMutate,
   onClose,
+  secret = false,
 }: {
   clip: StoredClip | null;
   tokens: TokenProvider;
   boards: BoardCount[];
   onMutate: (patch: ClipPatch) => Promise<StoredClip | null>;
   onClose: () => void;
+  /** True when capture-time detection marked this clip
+   *  sensitive — it stays on this phone and never syncs. */
+  secret?: boolean;
 }) {
   const theme = useTheme();
   const [fetched, setFetched] = useState<{ clipId: string; url: string } | null>(null);
@@ -301,6 +305,9 @@ export function ClipDetail({
               {clip.board ? <MetaRow label="Board" value={clip.board} /> : null}
               {clip.pinned ? <MetaRow label="Pinned" value="Yes" /> : null}
               {clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
+              {secret ? (
+                <MetaRow label="Sensitive" value="Stays on this phone — never synced" />
+              ) : null}
               {clip.kind === 'link' && clip.text ? (
                 <View style={[styles.metaRow, styles.metaDivider, { borderTopColor: theme.border }]}>
                   <Pressable onPress={() => Linking.openURL(clip.text!)} hitSlop={8}>
