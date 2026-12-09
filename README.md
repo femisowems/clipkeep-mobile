@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/images/icon.png" width="160" alt="ClipKeep app icon">
+  <img src="logo-lockup.svg" width="160" alt="ClipKeep app icon">
 </p>
 
 <h1 align="center">ClipKeep Mobile</h1>
