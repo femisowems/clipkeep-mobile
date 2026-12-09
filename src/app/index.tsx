@@ -66,7 +66,9 @@ function coverColors(name: string): [string, string] {
 }
 
 function matchesQuery(clip: StoredClip, query: string): boolean {
-  const haystack = [clip.text, clip.linkTitle, clip.sourceApp, clip.ocrText, clip.file?.name]
+  // The mockup's search annotation: clip text, link titles,
+  // source apps, board, hex (a colour clip's text) and OCR text.
+  const haystack = [clip.text, clip.linkTitle, clip.sourceApp, clip.board, clip.ocrText, clip.file?.name]
     .filter(Boolean)
     .join('\n')
     .toLowerCase();
@@ -94,6 +96,23 @@ export default function GalleryScreen() {
   const [note, setNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<StoredClip | null>(null);
   const [actionsClip, setActionsClip] = useState<StoredClip | null>(null);
+  // The clip that just landed (capture or share) — its tile
+  // plays the Design C flash. Cleared by the tile when the
+  // animation ends, with a timeout backstop below.
+  const [freshId, setFreshId] = useState<string | null>(null);
+  const listRef = useRef<FlatList<StoredClip>>(null);
+
+  const handleFlashDone = useCallback((id: string) => {
+    setFreshId((current) => (current === id ? null : current));
+  }, []);
+
+  useEffect(() => {
+    if (!freshId) return;
+    const timer = setTimeout(() => {
+      setFreshId((current) => (current === freshId ? null : current));
+    }, 2200);
+    return () => clearTimeout(timer);
+  }, [freshId]);
 
   const reload = useCallback(async () => {
     const [all, boardCounts, extras, pinned, pending] = await Promise.all([
@@ -137,6 +156,11 @@ export default function GalleryScreen() {
     setSyncing(false);
   }, [doSync]);
 
+  // The mockup's sync pill is a button ("Tap to sync now").
+  const tapSync = useCallback(() => {
+    if (!syncing) void sync();
+  }, [syncing, sync]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -159,7 +183,18 @@ export default function GalleryScreen() {
     setError(null);
     const result = await captureClipboard();
     if (result.status === 'saved') {
+      // Mockup capture behaviour: the new clip lands at the top
+      // of the grid, highlighted — filters and search reset so
+      // it's actually there to be seen, flashing. (Inline rather
+      // than clearFilters(), which is declared further down.)
+      setBoard(null);
+      setPinnedOnly(false);
+      setSnippetsOnly(false);
+      setQuery('');
+      setView('grid');
       await reload();
+      setFreshId(result.clip.id);
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
       const ok = await doSync();
       setNote(ok ? 'Saved and synced ✓' : 'Saved on this phone — will sync when you reconnect.');
     } else if (result.status === 'duplicate') {
@@ -189,6 +224,7 @@ export default function GalleryScreen() {
         const result = await captureSharedText(shared);
         if (result.status === 'saved') {
           await reload();
+          setFreshId(result.clip.id);
           const ok = await doSync();
           setNote(ok ? 'Shared clip saved and synced ✓' : 'Shared clip saved on this phone.');
         } else if (result.status === 'duplicate') {
@@ -198,6 +234,7 @@ export default function GalleryScreen() {
         const result = await captureSharedImage(sharedImage);
         if (result.status === 'saved') {
           await reload();
+          setFreshId(result.clip.id);
           const ok = await doSync();
           setNote(ok ? 'Shared image saved and synced ✓' : 'Shared image saved on this phone.');
         } else if (result.status === 'duplicate') {
@@ -293,7 +330,8 @@ export default function GalleryScreen() {
             </ThemedText>
           </View>
           <View style={styles.headerRight}>
-            <View
+            <Pressable
+              onPress={tapSync}
               style={[
                 styles.pill,
                 { backgroundColor: theme.pillBg, borderColor: theme.pillBorder },
@@ -315,7 +353,7 @@ export default function GalleryScreen() {
                     ? `${pendingCount} to sync`
                     : 'Synced · AWS'}
               </ThemedText>
-            </View>
+            </Pressable>
             <Pressable
               onPress={() => router.navigate('/settings')}
               hitSlop={6}
@@ -415,7 +453,7 @@ export default function GalleryScreen() {
               </ThemedText>
             </Pressable>
             <ThemedText type="smallBold" numberOfLines={1} style={styles.boardBarLabel}>
-              {board ? `Board: ${board}` : pinnedOnly ? 'Pinned' : 'Snippets'}
+              {board ? board : pinnedOnly ? 'Pinned' : 'Snippets'}
               {'  '}
               <ThemedText type="small" themeColor="textSecondary">
                 · {visible.length} {visible.length === 1 ? 'clip' : 'clips'}
@@ -446,7 +484,8 @@ export default function GalleryScreen() {
                 />
               </Pressable>
               <ThemedText style={styles.boardsTitle}>Boards</ThemedText>
-              <View
+              <Pressable
+                onPress={tapSync}
                 style={[
                   styles.pill,
                   { backgroundColor: theme.pillBg, borderColor: theme.pillBorder },
@@ -460,7 +499,7 @@ export default function GalleryScreen() {
                 <ThemedText style={[styles.pillText, { color: theme.pillText }]}>
                   {pendingCount > 0 ? `${pendingCount} to sync` : 'Synced · AWS'}
                 </ThemedText>
-              </View>
+              </Pressable>
             </View>
             <ThemedText style={[styles.sectionLabel, { color: theme.textSecondary }]}>
               YOUR BOARDS
@@ -540,13 +579,21 @@ export default function GalleryScreen() {
           </ScrollView>
         ) : (
           <FlatList
+            ref={listRef}
             data={visible}
             keyExtractor={(clip) => clip.id}
             numColumns={2}
             columnWrapperStyle={styles.row}
             contentContainerStyle={styles.grid}
             renderItem={({ item }) => (
-              <ClipTile clip={item} tokens={tokens} onPress={setSelected} onActions={setActionsClip} />
+              <ClipTile
+                clip={item}
+                tokens={tokens}
+                onPress={setSelected}
+                onActions={setActionsClip}
+                fresh={item.id === freshId}
+                onFlashDone={handleFlashDone}
+              />
             )}
             refreshControl={<RefreshControl refreshing={syncing} onRefresh={sync} />}
             ListEmptyComponent={
@@ -618,6 +665,7 @@ export default function GalleryScreen() {
         boards={boards}
         onMutate={mutateClipFor}
         onClose={() => setActionsClip(null)}
+        onFeedback={setNote}
       />
     </ThemedView>
   );

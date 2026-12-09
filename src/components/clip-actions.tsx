@@ -26,11 +26,15 @@ export function ClipActions({
   boards,
   onMutate,
   onClose,
+  onFeedback,
 }: {
   clip: StoredClip | null;
   boards: BoardCount[];
   onMutate: (clip: StoredClip, patch: ClipPatch) => Promise<StoredClip | null>;
   onClose: () => void;
+  /** Mockup-toast equivalent: the Gallery surfaces these in
+   *  its note line after the sheet closes (Pinned / Moved to …). */
+  onFeedback?: (message: string) => void;
 }) {
   const theme = useTheme();
   const [page, setPage] = useState<'actions' | 'boards'>('actions');
@@ -113,8 +117,23 @@ export function ClipActions({
 
   const chooseBoard = async (board: string | null) => {
     await onMutate(clip, { board });
+    onFeedback?.(board ? `Moved to ${board}` : 'Removed from board');
     onClose();
   };
+
+  // The mockup sheet's peek line: what the clip is, in one line.
+  const peek =
+    clip.kind === 'link'
+      ? (clip.linkTitle ?? clip.text ?? '')
+      : clip.kind === 'color'
+        ? (clip.text ?? '')
+        : clip.kind === 'image'
+          ? clip.ocrText
+            ? `Image — ${clip.ocrText.split('\n')[0]}`
+            : 'Image clip'
+          : clip.kind === 'file'
+            ? (clip.file?.name ?? '')
+            : (clip.text ?? '');
 
   const createBoard = async () => {
     const name = newBoardName.trim();
@@ -133,6 +152,11 @@ export function ClipActions({
             {page === 'actions' ? (
               <>
                 <ThemedText style={styles.sheetTitle}>Clip actions</ThemedText>
+                {peek ? (
+                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                    {peek}
+                  </ThemedText>
+                ) : null}
                 {isSnippetClip || copyText ? (
                   <ActionRow
                     icon={{ ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }}
@@ -153,12 +177,14 @@ export function ClipActions({
                   tint={theme.primary}
                   onPress={async () => {
                     await onMutate(clip, { pinned: !clip.pinned });
+                    onFeedback?.(clip.pinned ? 'Unpinned' : 'Pinned');
                     onClose();
                   }}
                 />
                 <ActionRow
                   icon={{ ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' }}
                   label="Move to board"
+                  detail={clip.board ?? undefined}
                   tint={theme.primary}
                   onPress={() => setPage('boards')}
                 />
@@ -166,6 +192,7 @@ export function ClipActions({
                   onPress={async () => {
                     if (confirmingDelete) {
                       await onMutate(clip, { deleted: true });
+                      onFeedback?.('Deleted');
                       onClose();
                     } else {
                       setConfirmingDelete(true);
@@ -254,11 +281,15 @@ export function ClipActions({
 function ActionRow({
   icon,
   label,
+  detail,
   tint,
   onPress,
 }: {
   icon: React.ComponentProps<typeof SymbolView>['name'];
   label: string;
+  /** Right-aligned muted value (the mockup shows the current
+   *  board name on the Move to board row). */
+  detail?: string;
   tint: string;
   onPress: () => void;
 }) {
@@ -267,7 +298,14 @@ function ActionRow({
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
       <SymbolView name={icon} size={19} tintColor={tint} />
-      <ThemedText type="smallBold">{label}</ThemedText>
+      <ThemedText type="smallBold" style={styles.actionLabel}>
+        {label}
+      </ThemedText>
+      {detail ? (
+        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+          {detail}
+        </ThemedText>
+      ) : null}
     </Pressable>
   );
 }
@@ -340,6 +378,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.two,
   },
   boardRowLabel: { flex: 1, fontSize: 14.5, fontWeight: '700' },
+  actionLabel: { flex: 1 },
   newBoardRow: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center' },
   newBoardInput: {
     flex: 1,

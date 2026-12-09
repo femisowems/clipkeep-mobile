@@ -35,3 +35,27 @@ export function domainOf(url: string): string {
 export function isHexColor(text: string): boolean {
   return /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text.trim());
 }
+
+/** Heuristic for the Design C tile's mono variant: short,
+ *  single-line clips that read as code, commands, or tokens
+ *  (a one-time code, a shell command, an API token) render in
+ *  JetBrains Mono; ordinary prose stays in the UI sans. Kept
+ *  deliberately conservative — a miss renders prose in sans,
+ *  which is the pre-mono behaviour, never the reverse. */
+export function isCodeLikeText(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.includes('\n') || t.length > 120) return false;
+  // Pure numbers / codes with light separators: "504229", "12:30".
+  if (/^\d[\d\s.,:%+\-/]*$/.test(t)) return true;
+  // Shell / code punctuation: "git push x && eas build",
+  // "--profile production", "a => b", "ns::thing".
+  if (/(&&|\|\||=>|`|::|--[A-Za-z])/.test(t)) return true;
+  // Token-shaped words (snake_case, long hex runs) without
+  // sentence punctuation: "hatch-sc_4f2a · d8faef27c91b".
+  const tokens = t.split(/[\s·|]+/).filter(Boolean);
+  const codey = tokens.filter(
+    (w) => w.includes('_') || /^[0-9a-f]{6,}$/i.test(w),
+  ).length;
+  if (codey >= 1 && !/[.!?]\s+[A-Z]/.test(t) && !/[.!?]$/.test(t)) return true;
+  return false;
+}
