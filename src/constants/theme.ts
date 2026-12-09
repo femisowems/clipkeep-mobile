@@ -1,6 +1,9 @@
 /**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://unistyl.es/), etc.
+ * Design C design tokens: the Lagoon palette (light) and the
+ * Midnight palette (dark), transcribed from the Design C mockup,
+ * plus the shared kind/card colour sets and the type scale.
+ * The app follows the system appearance — light renders Lagoon,
+ * dark renders Midnight (theme decision, Dec 9, 2026).
  */
 
 import '@/global.css';
@@ -9,39 +12,134 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
-    textSecondary: '#60646C',
+    text: '#12211D',
+    background: '#EEF7F5',
+    backgroundElement: '#FFFFFF',
+    backgroundSelected: '#EEF3F1',
+    textSecondary: '#68766F',
+    /** Card / tile / sheet surface (white in Lagoon). */
+    surface: '#FFFFFF',
+    /** Hairline borders on surfaces. */
+    border: '#E2EAE7',
+    /** Input placeholder and other faint text. */
+    placeholder: '#93A69F',
+    /** Brand teal — wordmark "Keep", Settings links. */
+    brand: '#387A6F',
+    /** Primary action teal — capture button, toggles, primary buttons. */
+    primary: '#0E7C6F',
+    /** Deep teal — badge text, sync pill text in light. */
+    primaryDark: '#0A5F55',
+    /** Light-teal emphasis used on dark surfaces; deep teal in light. */
+    accentSoft: '#0A5F55',
+    /** Text/icons drawn on a filled primary or card colour. */
+    onPrimary: '#FFFFFF',
+    danger: '#B3372A',
+    /** Snippet accent (amber) — snippet card, toggle, fill-in. */
+    snippet: '#D97706',
+    badgeBg: '#E2F3EF',
+    badgeText: '#0A5F55',
+    boardTagText: '#47635B',
+    toggleOn: '#0E7C6F',
+    toggleOff: '#CFDCD8',
+    pillBg: '#FFFFFF',
+    pillBorder: '#CFE3DE',
+    pillText: '#0A5F55',
+    pillDot: '#0E7C6F',
   },
   dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
+    text: '#EDF2F7',
+    background: '#14161C',
+    backgroundElement: '#1E232E',
+    backgroundSelected: '#2B313E',
+    textSecondary: '#9AA3B2',
+    surface: '#1E232E',
+    border: '#2B313E',
+    placeholder: '#7C8698',
+    brand: '#387A6F',
+    primary: '#0E7C6F',
+    primaryDark: '#0A5F55',
+    accentSoft: '#7DD3C8',
+    onPrimary: '#FFFFFF',
+    danger: '#B3372A',
+    snippet: '#D97706',
+    badgeBg: '#123F3A',
+    badgeText: '#7DD3C8',
+    boardTagText: '#CBD5E1',
+    toggleOn: '#0E7C6F',
+    toggleOff: '#3A4152',
+    pillBg: '#1E232E',
+    pillBorder: '#2B313E',
+    pillText: '#7DD3C8',
+    pillDot: '#7DD3C8',
   },
 } as const;
 
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
+/** Clip-kind colours (dots, labels) — the same in both palettes. */
+export const KindColors = {
+  text: '#E8912D',
+  link: '#0F766E',
+  image: '#8B5CF6',
+  color: '#B9CDC9',
+  file: '#64748B',
+} as const;
+
+/** Summary-card colours — the same in both palettes. Orange is
+ *  reserved for the All-clips card; primary teal is Pinned. */
+export const CardColors = {
+  all: '#E4572E',
+  pinned: '#0E7C6F',
+  boards: '#5B5BD6',
+  snippets: '#D97706',
+} as const;
+
+/** Board cover colours, hashed from the board name. */
+export const BoardCoverColors = [
+  '#E4572E',
+  '#0E7C6F',
+  '#5B5BD6',
+  '#E8912D',
+  '#8B5CF6',
+  '#0F766E',
+] as const;
+
+/** Ring drawn on the active summary card (app-only affordance). */
+export const CardActiveRing = '#12211D55';
+
+/**
+ * Design C typefaces: Manrope for UI text, Poppins for the
+ * wordmark, JetBrains Mono for codes and hex values. The families
+ * are loaded at runtime in the root layout (expo-font); each
+ * weight is its own family name, as @expo-google-fonts ships them.
+ */
+export const FontFamilies = {
+  sans: {
+    400: 'Manrope_400Regular',
+    500: 'Manrope_500Medium',
+    600: 'Manrope_600SemiBold',
+    700: 'Manrope_700Bold',
+    800: 'Manrope_800ExtraBold',
+  },
+  wordmark: 'Poppins_700Bold',
+  mono: {
+    400: 'JetBrainsMono_400Regular',
+    700: 'JetBrainsMono_700Bold',
+  },
+} as const;
+
 export const Fonts = Platform.select({
   ios: {
-    /** iOS `UIFontDescriptorSystemDesignDefault` */
-    sans: 'system-ui',
-    /** iOS `UIFontDescriptorSystemDesignSerif` */
+    sans: FontFamilies.sans[500],
     serif: 'ui-serif',
-    /** iOS `UIFontDescriptorSystemDesignRounded` */
-    rounded: 'ui-rounded',
-    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
-    mono: 'ui-monospace',
+    rounded: FontFamilies.sans[500],
+    mono: FontFamilies.mono[400],
   },
   default: {
-    sans: 'normal',
+    sans: FontFamilies.sans[500],
     serif: 'serif',
-    rounded: 'normal',
-    mono: 'monospace',
+    rounded: FontFamilies.sans[500],
+    mono: FontFamilies.mono[400],
   },
   web: {
     sans: 'var(--font-display)',
@@ -50,6 +148,20 @@ export const Fonts = Platform.select({
     mono: 'var(--font-mono)',
   },
 });
+
+/** Design C type scale (sizes/weights from the mockup). */
+export const TypeScale = {
+  screenTitle: { fontSize: 20, lineHeight: 24, fontWeight: '800' },
+  sectionLabel: { fontSize: 12, fontWeight: '800', letterSpacing: 0.6 },
+  tileKind: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5 },
+  tilePreview: { fontSize: 13.5, fontWeight: '600', lineHeight: 19 },
+  tileFooter: { fontSize: 11, fontWeight: '600' },
+  body: { fontSize: 14.5, lineHeight: 21, fontWeight: '500' },
+  bodyLarge: { fontSize: 16.5, fontWeight: '600', lineHeight: 26 },
+  button: { fontSize: 15, fontWeight: '800' },
+  rowTitle: { fontSize: 14.5, fontWeight: '700' },
+  rowSub: { fontSize: 12, fontWeight: '600' },
+} as const;
 
 export const Spacing = {
   half: 2,

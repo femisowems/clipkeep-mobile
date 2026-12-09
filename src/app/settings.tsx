@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { BottomTabInset, Spacing } from '@/constants/theme';
+import { BottomTabInset, Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
 import { countClips, countPendingPush, getLastRev, getSnippetName, setSnippetName } from '@/lib/db';
@@ -151,7 +151,11 @@ export default function SettingsScreen() {
             <Pressable
               onPress={syncNow}
               disabled={syncing}
-              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                { borderColor: theme.border },
+                pressed && styles.pressed,
+              ]}>
               {syncing ? (
                 <ActivityIndicator />
               ) : (
@@ -171,7 +175,7 @@ export default function SettingsScreen() {
               onSubmitEditing={saveSnippetName}
               placeholder="Your name"
               placeholderTextColor={theme.textSecondary}
-              style={[styles.input, { color: theme.text }]}
+              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
               autoCapitalize="words"
               autoCorrect={false}
               returnKeyType="done"
@@ -203,19 +207,19 @@ export default function SettingsScreen() {
             </ThemedText>
             <ThemedText type="small">Built by Femi Sowemimo · StarterDev</ThemedText>
             <Pressable onPress={() => Linking.openURL('https://starterdev.com')}>
-              <ThemedText type="smallBold" style={styles.linkText}>
+              <ThemedText type="smallBold" style={{ color: theme.brand }}>
                 starterdev.com
               </ThemedText>
             </Pressable>
             <Pressable
               onPress={() => Linking.openURL('https://github.com/femisowems/clipkeep-mobile')}>
-              <ThemedText type="smallBold" style={styles.linkText}>
+              <ThemedText type="smallBold" style={{ color: theme.brand }}>
                 ClipKeep on GitHub
               </ThemedText>
             </Pressable>
             <Pressable
               onPress={() => Linking.openURL('https://femisowems.github.io/clipkeep/privacy.html')}>
-              <ThemedText type="smallBold" style={styles.linkText}>
+              <ThemedText type="smallBold" style={{ color: theme.brand }}>
                 Privacy policy
               </ThemedText>
             </Pressable>
@@ -223,8 +227,12 @@ export default function SettingsScreen() {
 
           <Pressable
             onPress={confirmSignOut}
-            style={({ pressed }) => [styles.signOutButton, pressed && styles.pressed]}>
-            <ThemedText type="smallBold" style={styles.signOutText}>
+            style={({ pressed }) => [
+              styles.signOutButton,
+              { backgroundColor: theme.danger },
+              pressed && styles.pressed,
+            ]}>
+            <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
               Sign out
             </ThemedText>
           </Pressable>
@@ -246,11 +254,10 @@ const styles = StyleSheet.create({
   aboutRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   aboutLogo: { width: 46, height: 46, borderRadius: 11 },
   aboutText: { flex: 1 },
-  linkText: { color: '#387A6F' },
   input: {
     borderWidth: 1,
-    borderColor: '#88888855',
     borderRadius: 10,
+    fontFamily: Fonts.sans,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 9,
     fontSize: 14,
@@ -260,15 +267,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#88888855',
     marginTop: Spacing.one,
   },
   signOutButton: {
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
-    backgroundColor: '#C0392B',
   },
-  signOutText: { color: '#FFFFFF' },
   pressed: { opacity: 0.75 },
 });
