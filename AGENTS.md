@@ -50,8 +50,8 @@ These sit on top of the Expo guidance above and win where they overlap.
   pushes to `main` for feature-sized work; small docs fixes may go
   direct. Commit messages say what changed and why.
 - **Sync contract:** the wire format lives in `docs/SYNC-SCHEMA.md` in
-  this repo, but the source of truth is `lambda/shared.ts` in
-  `femisowems/clipkeep-backend`. A contract change lands in the backend,
+  this repo, but the source of truth is the backend's `lambda/shared.ts`.
+  A contract change lands in the backend,
   this repo, and the Mac repo together, with the schema version bumped
   if the shape changes. Never invent a field the backend doesn't speak.
 - **Secrets:** never commit signing material or credentials. `.gitignore`
