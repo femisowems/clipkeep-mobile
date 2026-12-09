@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,14 +11,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useShareIntent } from 'expo-share-intent';
 
+import { ClipActions } from '@/components/clip-actions';
 import { ClipDetail, type ClipPatch } from '@/components/clip-detail';
 import { ClipTile } from '@/components/clip-tile';
 import { BRAND_ACCENT } from '@/components/sign-in';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { BoardCoverColors, CardActiveRing, CardColors, Fonts, Spacing } from '@/constants/theme';
+import { BoardCoverColors, CardActiveRing, CardColors, FontFamilies, Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
 import { captureClipboard, captureSharedImage, captureSharedText } from '@/lib/capture';
@@ -31,6 +35,7 @@ import {
   mutateClip,
   type BoardCount,
 } from '@/lib/db';
+import { relativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import type { StoredClip } from '@/lib/types';
 
@@ -50,10 +55,13 @@ const CARD_BOARDS = CardColors.boards;
 const CARD_SNIPPETS = CardColors.snippets;
 const BOARD_COVER_COLORS = BoardCoverColors;
 
-function coverColor(name: string): string {
+function coverColors(name: string): [string, string] {
   let sum = 0;
   for (let i = 0; i < name.length; i++) sum += name.charCodeAt(i);
-  return BOARD_COVER_COLORS[sum % BOARD_COVER_COLORS.length];
+  return [
+    BOARD_COVER_COLORS[sum % BOARD_COVER_COLORS.length],
+    BOARD_COVER_COLORS[(sum + 3) % BOARD_COVER_COLORS.length],
+  ];
 }
 
 function matchesQuery(clip: StoredClip, query: string): boolean {
@@ -84,6 +92,7 @@ export default function GalleryScreen() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<StoredClip | null>(null);
+  const [actionsClip, setActionsClip] = useState<StoredClip | null>(null);
 
   const reload = useCallback(async () => {
     const [all, boardCounts, extras, pinned, pending] = await Promise.all([
@@ -202,17 +211,30 @@ export default function GalleryScreen() {
   /** Detail-view mutations: persist locally, refresh the grid, and
    *  push the change out in the background. A delete returns null —
    *  the detail closes. */
-  const mutateSelected = useCallback(
-    async (patch: ClipPatch): Promise<StoredClip | null> => {
-      if (!selected) return null;
-      const updated = await mutateClip(selected.id, patch);
-      setSelected(updated);
+  const mutateClipFor = useCallback(
+    async (clip: StoredClip, patch: ClipPatch): Promise<StoredClip | null> => {
+      const updated = await mutateClip(clip.id, patch);
+      setSelected((current) => (current?.id === clip.id ? updated : current));
       await reload();
       void doSync();
       return updated;
     },
-    [selected, reload, doSync],
+    [reload, doSync],
   );
+
+  const mutateSelected = useCallback(
+    async (patch: ClipPatch): Promise<StoredClip | null> => {
+      if (!selected) return null;
+      return mutateClipFor(selected, patch);
+    },
+    [selected, mutateClipFor],
+  );
+
+  const clearFilters = useCallback(() => {
+    setBoard(null);
+    setPinnedOnly(false);
+    setSnippetsOnly(false);
+  }, []);
 
   const createBoard = useCallback(async () => {
     const name = newBoardName.trim();
@@ -236,6 +258,16 @@ export default function GalleryScreen() {
 
   const snippetCount = useMemo(() => clips.filter((clip) => clip.isSnippet === true).length, [clips]);
 
+  const boardUpdated = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const clip of clips) {
+      if (!clip.board) continue;
+      const prev = map.get(clip.board);
+      if (prev === undefined || clip.createdAt > prev) map.set(clip.board, clip.createdAt);
+    }
+    return map;
+  }, [clips]);
+
   const visible = useMemo(() => {
     let out = clips;
     if (board) out = out.filter((clip) => clip.board === board);
@@ -252,18 +284,60 @@ export default function GalleryScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <View style={styles.header}>
-          <ThemedText type="title">ClipKeep</ThemedText>
-          {syncing ? (
-            <ActivityIndicator />
-          ) : (
-            <ThemedText type="small" themeColor="textSecondary">
-              {pendingCount > 0 ? `${pendingCount} to sync` : 'Synced'}
-            </ThemedText>
-          )}
+          <View style={styles.brandRow}>
+            <Image source={require('@/assets/images/icon.png')} style={styles.logoMark} />
+            <View style={styles.wordmarkRow}>
+              <ThemedText style={styles.wordmark}>Clip</ThemedText>
+              <ThemedText style={[styles.wordmark, { color: theme.brand }]}>Keep</ThemedText>
+            </View>
+          </View>
+          <View style={styles.headerRight}>
+            <View
+              style={[
+                styles.pill,
+                { backgroundColor: theme.pillBg, borderColor: theme.pillBorder },
+              ]}>
+              {syncing ? (
+                <ActivityIndicator size="small" color={theme.pillText} />
+              ) : (
+                <View
+                  style={[
+                    styles.pillDot,
+                    { backgroundColor: pendingCount > 0 ? theme.snippet : theme.pillDot },
+                  ]}
+                />
+              )}
+              <ThemedText style={[styles.pillText, { color: theme.pillText }]}>
+                {syncing
+                  ? 'Syncing…'
+                  : pendingCount > 0
+                    ? `${pendingCount} to sync`
+                    : 'Synced · AWS'}
+              </ThemedText>
+            </View>
+            <Pressable
+              onPress={() => router.navigate('/settings')}
+              hitSlop={6}
+              style={[
+                styles.gearButton,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}>
+              <SymbolView
+                name={{ ios: 'gearshape', android: 'settings', web: 'settings' }}
+                size={19}
+                tintColor={theme.accentSoft}
+              />
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.searchWrap}>
-          <ThemedView type="backgroundElement" style={styles.searchBar}>
+          <ThemedView type="backgroundElement" style={[styles.searchBar, { borderColor: theme.border }]}>
+            <SymbolView
+              name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+              size={16}
+              tintColor={theme.textSecondary}
+            />
             <TextInput
               value={query}
               onChangeText={setQuery}
@@ -332,12 +406,21 @@ export default function GalleryScreen() {
           </View>
         ) : null}
 
-        {board && view === 'grid' ? (
+        {(board || pinnedOnly || snippetsOnly) && view === 'grid' ? (
           <View style={styles.boardBar}>
+            <Pressable onPress={clearFilters} hitSlop={10}>
+              <ThemedText type="smallBold" themeColor="textSecondary">
+                ‹
+              </ThemedText>
+            </Pressable>
             <ThemedText type="smallBold" numberOfLines={1} style={styles.boardBarLabel}>
-              Board: {board}
+              {board ? `Board: ${board}` : pinnedOnly ? 'Pinned' : 'Snippets'}
+              {'  '}
+              <ThemedText type="small" themeColor="textSecondary">
+                · {visible.length} {visible.length === 1 ? 'clip' : 'clips'}
+              </ThemedText>
             </ThemedText>
-            <Pressable onPress={() => setBoard(null)} hitSlop={10}>
+            <Pressable onPress={clearFilters} hitSlop={10}>
               <ThemedText type="smallBold" themeColor="textSecondary">
                 ✕ Show all
               </ThemedText>
@@ -353,26 +436,62 @@ export default function GalleryScreen() {
 
         {view === 'boards' ? (
           <ScrollView contentContainerStyle={styles.boardsList}>
+            <View style={styles.boardsHeader}>
+              <Pressable onPress={() => setView('grid')} hitSlop={10}>
+                <SymbolView
+                  name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+                  size={20}
+                  tintColor={theme.text}
+                />
+              </Pressable>
+              <ThemedText style={styles.boardsTitle}>Boards</ThemedText>
+              <View
+                style={[
+                  styles.pill,
+                  { backgroundColor: theme.pillBg, borderColor: theme.pillBorder },
+                ]}>
+                <View
+                  style={[
+                    styles.pillDot,
+                    { backgroundColor: pendingCount > 0 ? theme.snippet : theme.pillDot },
+                  ]}
+                />
+                <ThemedText style={[styles.pillText, { color: theme.pillText }]}>
+                  {pendingCount > 0 ? `${pendingCount} to sync` : 'Synced · AWS'}
+                </ThemedText>
+              </View>
+            </View>
+            <ThemedText style={[styles.sectionLabel, { color: theme.textSecondary }]}>
+              YOUR BOARDS
+            </ThemedText>
             {boards.map((b) => (
               <Pressable key={b.name} onPress={() => openBoard(b.name)}>
-                <View style={styles.boardRowItem}>
-                  <View style={[styles.boardCover, { backgroundColor: coverColor(b.name) }]}>
-                    <ThemedText type="subtitle" style={{ color: theme.onPrimary }}>
+                <ThemedView
+                  type="surface"
+                  style={[styles.boardRowItem, { borderColor: theme.border }]}>
+                  <View style={[styles.boardCover, { backgroundColor: coverColors(b.name)[0] }]}>
+                    <View
+                      style={[styles.boardCoverBottom, { backgroundColor: coverColors(b.name)[1] }]}
+                    />
+                    <ThemedText style={[styles.boardCoverLetter, { color: theme.onPrimary }]}>
                       {b.name.charAt(0).toUpperCase()}
                     </ThemedText>
                   </View>
                   <View style={styles.boardRowText}>
-                    <ThemedText type="smallBold" numberOfLines={1}>
+                    <ThemedText numberOfLines={1} style={styles.boardName}>
                       {b.name}
                     </ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
                       {b.count} {b.count === 1 ? 'clip' : 'clips'}
+                      {boardUpdated.get(b.name)
+                        ? ` · updated ${relativeTime(boardUpdated.get(b.name)!)}`
+                        : ''}
                     </ThemedText>
                   </View>
                   <ThemedText type="subtitle" themeColor="textSecondary">
                     ›
                   </ThemedText>
-                </View>
+                </ThemedView>
               </Pressable>
             ))}
             {creatingBoard ? (
@@ -406,8 +525,10 @@ export default function GalleryScreen() {
                 </Pressable>
               </View>
             ) : (
-              <Pressable onPress={() => setCreatingBoard(true)}>
-                <ThemedText type="linkPrimary" style={styles.newBoardLink}>
+              <Pressable
+                onPress={() => setCreatingBoard(true)}
+                style={[styles.newBoardDashed, { borderColor: theme.border }]}>
+                <ThemedText type="smallBold" style={{ color: theme.accentSoft }}>
                   ＋ New board
                 </ThemedText>
               </Pressable>
@@ -423,7 +544,9 @@ export default function GalleryScreen() {
             numColumns={2}
             columnWrapperStyle={styles.row}
             contentContainerStyle={styles.grid}
-            renderItem={({ item }) => <ClipTile clip={item} tokens={tokens} onPress={setSelected} />}
+            renderItem={({ item }) => (
+              <ClipTile clip={item} tokens={tokens} onPress={setSelected} onActions={setActionsClip} />
+            )}
             refreshControl={<RefreshControl refreshing={syncing} onRefresh={sync} />}
             ListEmptyComponent={
               syncing ? undefined : (
@@ -467,13 +590,13 @@ export default function GalleryScreen() {
             disabled={capturing}
             style={({ pressed }) => [
               styles.captureButton,
-              { backgroundColor: theme.primary },
+              { backgroundColor: theme.primary, shadowColor: theme.primary },
               (pressed || capturing) && styles.pressed,
             ]}>
             {capturing ? (
               <ActivityIndicator color={theme.onPrimary} />
             ) : (
-              <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
+              <ThemedText style={[styles.captureLabelText, { color: theme.onPrimary }]}>
                 ＋ Save current clipboard
               </ThemedText>
             )}
@@ -487,6 +610,13 @@ export default function GalleryScreen() {
         boards={boards}
         onMutate={mutateSelected}
         onClose={() => setSelected(null)}
+      />
+
+      <ClipActions
+        clip={actionsClip}
+        boards={boards}
+        onMutate={mutateClipFor}
+        onClose={() => setActionsClip(null)}
       />
     </ThemedView>
   );
@@ -527,11 +657,39 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
     paddingBottom: Spacing.two,
   },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  logoMark: { width: 22, height: 22, borderRadius: 6 },
+  wordmarkRow: { flexDirection: 'row' },
+  wordmark: { fontFamily: FontFamilies.wordmark, fontSize: 17 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  pillDot: { width: 7, height: 7, borderRadius: 4 },
+  pillText: { fontSize: 11.5, fontWeight: '700' },
+  gearButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  boardsHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  boardsTitle: { fontSize: 16, fontWeight: '800', flex: 1 },
+  sectionLabel: { fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginTop: Spacing.one },
   searchWrap: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 14,
+    borderWidth: 1,
     paddingHorizontal: Spacing.three - 4,
     height: 44,
     gap: Spacing.two,
@@ -568,33 +726,52 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 18,
+    shadowOpacity: 0.32,
+    elevation: 6,
   },
+  captureLabelText: { fontSize: 15.5, fontWeight: '800' },
   note: { textAlign: 'center' },
   pressed: { opacity: 0.75 },
   error: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   grid: {
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.three,
-    gap: Spacing.two,
+    gap: 10,
     flexGrow: 1,
   },
-  row: { gap: Spacing.two },
+  row: { gap: 10 },
   boardsList: { paddingHorizontal: Spacing.three, gap: Spacing.two, paddingBottom: Spacing.three },
   boardRowItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
-    paddingVertical: Spacing.two,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
   },
   boardCover: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  boardCoverBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '45%' },
+  boardCoverLetter: { fontSize: 20, fontWeight: '800' },
+  boardName: { fontSize: 15, fontWeight: '800' },
+  boardRowText: { flex: 1, gap: 2 },
+  newBoardDashed: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 16,
+    minHeight: 52,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  boardRowText: { flex: 1, gap: 2 },
-  newBoardLink: { paddingVertical: Spacing.two },
   newBoardRow: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center', paddingVertical: Spacing.two },
   newBoardInput: {
     flex: 1,

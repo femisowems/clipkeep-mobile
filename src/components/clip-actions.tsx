@@ -1,0 +1,360 @@
+import * as Clipboard from 'expo-clipboard';
+import { SymbolView } from 'expo-symbols';
+import { useEffect, useState } from 'react';
+import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+
+import type { ClipPatch } from '@/components/clip-detail';
+import { BRAND_ACCENT } from '@/components/sign-in';
+import { SnippetFill } from '@/components/snippet-fill';
+import { ThemedText } from '@/components/themed-text';
+import { Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { getSnippetName, type BoardCount } from '@/lib/db';
+import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
+import type { StoredClip } from '@/lib/types';
+
+/**
+ * The Clip actions sheet (Design C): opened from a tile's ⋯
+ * button or a long-press. Copy (or Fill in for snippets) /
+ * Pin / Move to board / Delete — the same mutations the detail
+ * view performs, through the Gallery's mutate path. "Move to
+ * board" swaps the sheet to the board list, mirroring the
+ * detail view's picker.
+ */
+export function ClipActions({
+  clip,
+  boards,
+  onMutate,
+  onClose,
+}: {
+  clip: StoredClip | null;
+  boards: BoardCount[];
+  onMutate: (clip: StoredClip, patch: ClipPatch) => Promise<StoredClip | null>;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  const [page, setPage] = useState<'actions' | 'boards'>('actions');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [fillOpen, setFillOpen] = useState(false);
+  const [creatingBoard, setCreatingBoard] = useState(false);
+  const [newBoardName, setNewBoardName] = useState('');
+  const [snippetName, setSnippetName] = useState('');
+
+  const clipId = clip?.id;
+
+  // The profile name decides whether a snippet asks questions
+  // or resolves instantly — same read the detail view does.
+  useEffect(() => {
+    if (!clipId) return;
+    let cancelled = false;
+    getSnippetName()
+      .then((name) => {
+        if (!cancelled) setSnippetName(name);
+      })
+      .catch(() => {
+        // No stored name — {myName} asks, as in the detail view.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clipId]);
+
+  // Sheet state belongs to one clip only — reset when it changes
+  // (the render-time adjustment pattern, not an effect).
+  const [armClipId, setArmClipId] = useState(clipId);
+  if (clipId !== armClipId) {
+    setArmClipId(clipId);
+    setPage('actions');
+    setConfirmingDelete(false);
+    setCopied(false);
+    setFillOpen(false);
+    setCreatingBoard(false);
+    setNewBoardName('');
+  }
+
+  if (!clip) return null;
+
+  const copyText =
+    clip.kind === 'file' ? null : clip.kind === 'image' ? (clip.ocrText ?? null) : (clip.text ?? null);
+  const isSnippetClip =
+    clip.isSnippet === true && (clip.kind === 'text' || clip.kind === 'link') && !!clip.text;
+  const snippetAsked = isSnippetClip ? askedPlaceholders(clip.text!, snippetName || undefined) : [];
+
+  const finishCopy = () => {
+    setCopied(true);
+    setTimeout(onClose, 650);
+  };
+
+  const copy = async () => {
+    if (isSnippetClip) {
+      if (snippetAsked.length > 0) {
+        setFillOpen(true);
+        return;
+      }
+      // Nothing to ask — resolve the autos and copy at once,
+      // exactly as the detail view's primary action does.
+      let current = '';
+      try {
+        current = (await Clipboard.hasStringAsync()) ? await Clipboard.getStringAsync() : '';
+      } catch {
+        // No readable clipboard text — {clipboard} resolves empty.
+      }
+      await Clipboard.setStringAsync(
+        resolveSnippet(clip.text!, {}, autoValues(current, new Date(), snippetName || undefined)),
+      );
+      finishCopy();
+      return;
+    }
+    if (!copyText) return;
+    await Clipboard.setStringAsync(copyText);
+    finishCopy();
+  };
+
+  const chooseBoard = async (board: string | null) => {
+    await onMutate(clip, { board });
+    onClose();
+  };
+
+  const createBoard = async () => {
+    const name = newBoardName.trim();
+    if (!name) return;
+    await chooseBoard(name);
+  };
+
+  return (
+    <>
+      <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+        <Pressable style={styles.backdrop} onPress={onClose}>
+          <Pressable
+            style={[styles.sheet, { backgroundColor: theme.surface }]}
+            onPress={() => {}}>
+            <View style={[styles.grabBar, { backgroundColor: theme.backgroundSelected }]} />
+            {page === 'actions' ? (
+              <>
+                <ThemedText style={styles.sheetTitle}>Clip actions</ThemedText>
+                {isSnippetClip || copyText ? (
+                  <ActionRow
+                    icon={{ ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' }}
+                    label={
+                      copied
+                        ? 'Copied ✓'
+                        : isSnippetClip && snippetAsked.length > 0
+                          ? 'Fill in'
+                          : 'Copy'
+                    }
+                    tint={theme.primary}
+                    onPress={copy}
+                  />
+                ) : null}
+                <ActionRow
+                  icon={{ ios: 'pin', android: 'push_pin', web: 'push_pin' }}
+                  label={clip.pinned ? 'Unpin' : 'Pin'}
+                  tint={theme.primary}
+                  onPress={async () => {
+                    await onMutate(clip, { pinned: !clip.pinned });
+                    onClose();
+                  }}
+                />
+                <ActionRow
+                  icon={{ ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' }}
+                  label="Move to board"
+                  tint={theme.primary}
+                  onPress={() => setPage('boards')}
+                />
+                <Pressable
+                  onPress={async () => {
+                    if (confirmingDelete) {
+                      await onMutate(clip, { deleted: true });
+                      onClose();
+                    } else {
+                      setConfirmingDelete(true);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.row,
+                    confirmingDelete && { backgroundColor: theme.danger },
+                    pressed && styles.pressed,
+                  ]}>
+                  <SymbolView
+                    name={{ ios: 'trash', android: 'delete', web: 'delete' }}
+                    size={19}
+                    tintColor={confirmingDelete ? theme.onPrimary : theme.danger}
+                  />
+                  <ThemedText
+                    type="smallBold"
+                    style={{
+                      color: confirmingDelete ? theme.onPrimary : theme.danger,
+                    }}>
+                    {confirmingDelete ? 'Confirm delete' : 'Delete'}
+                  </ThemedText>
+                </Pressable>
+              </>
+            ) : (
+              <>
+                <ThemedText style={styles.sheetTitle}>Move to board</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Choose a board for this clip
+                </ThemedText>
+                {boards.map((b) => (
+                  <BoardRow
+                    key={b.name}
+                    label={b.name}
+                    count={b.count}
+                    selected={clip.board === b.name}
+                    onPress={() => chooseBoard(b.name)}
+                  />
+                ))}
+                <BoardRow
+                  label="No board"
+                  count={null}
+                  selected={clip.board === null}
+                  onPress={() => chooseBoard(null)}
+                />
+                {creatingBoard ? (
+                  <View style={styles.newBoardRow}>
+                    <TextInput
+                      value={newBoardName}
+                      onChangeText={setNewBoardName}
+                      placeholder="New board name"
+                      placeholderTextColor={theme.textSecondary}
+                      style={[
+                        styles.newBoardInput,
+                        { color: theme.text, borderColor: theme.border },
+                      ]}
+                      returnKeyType="done"
+                      onSubmitEditing={createBoard}
+                      autoFocus
+                    />
+                    <Pressable
+                      onPress={createBoard}
+                      style={({ pressed }) => [styles.newBoardButton, pressed && styles.pressed]}>
+                      <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
+                        Add
+                      </ThemedText>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Pressable onPress={() => setCreatingBoard(true)} style={styles.row}>
+                    <ThemedText type="smallBold" style={{ color: theme.accentSoft }}>
+                      ＋ New board
+                    </ThemedText>
+                  </Pressable>
+                )}
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+      <SnippetFill clip={fillOpen ? clip : null} onClose={() => { setFillOpen(false); onClose(); }} />
+    </>
+  );
+}
+
+function ActionRow({
+  icon,
+  label,
+  tint,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof SymbolView>['name'];
+  label: string;
+  tint: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+      <SymbolView name={icon} size={19} tintColor={tint} />
+      <ThemedText type="smallBold">{label}</ThemedText>
+    </Pressable>
+  );
+}
+
+function BoardRow({
+  label,
+  count,
+  selected,
+  onPress,
+}: {
+  label: string;
+  count: number | null;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+      <SymbolView
+        name={{ ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' }}
+        size={19}
+        tintColor={theme.primary}
+      />
+      <ThemedText style={styles.boardRowLabel}>{label}</ThemedText>
+      {selected ? (
+        <SymbolView
+          name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+          size={17}
+          tintColor={theme.primary}
+        />
+      ) : count !== null ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          {count} {count === 1 ? 'clip' : 'clips'}
+        </ThemedText>
+      ) : null}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.four,
+    gap: Spacing.two,
+  },
+  grabBar: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: Spacing.one,
+  },
+  sheetTitle: { fontSize: 15.5, fontWeight: '800' },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingVertical: 11,
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two,
+  },
+  boardRowLabel: { flex: 1, fontSize: 14.5, fontWeight: '700' },
+  newBoardRow: { flexDirection: 'row', gap: Spacing.two, alignItems: 'center' },
+  newBoardInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
+  newBoardButton: {
+    backgroundColor: BRAND_ACCENT,
+    borderRadius: 10,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  pressed: { opacity: 0.75 },
+});

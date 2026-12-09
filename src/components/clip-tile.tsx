@@ -1,20 +1,34 @@
 import { Image } from 'expo-image';
+import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Spacing } from '@/constants/theme';
+import { Fonts, KindColors, Spacing, TypeScale } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
-import { domainOf, formatBytes, isHexColor, relativeTime } from '@/lib/format';
+import { domainOf, isHexColor, relativeTime } from '@/lib/format';
 import type { StoredClip } from '@/lib/types';
 
 /**
- * One gallery tile (Design C): the clip rendered by kind — text
- * preview, link with its domain, colour as a swatch, image as a
- * thumbnail, file as name + size. Pinned clips carry a PINNED chip.
+ * One gallery tile (Design C): a white card with a kind row
+ * (coloured dot + uppercase kind label, pin glyph when pinned,
+ * ⋯ quick-actions button), the clip rendered by kind — text
+ * preview, link title + domain, colour swatch + mono hex, image
+ * with badges, file name — and a uniform "<time> · <source>"
+ * footer with the board tag pill. Tapping opens the detail;
+ * long-press or ⋯ opens the Clip actions sheet.
  */
+
+export const KIND_LABELS: Record<StoredClip['kind'], string> = {
+  text: 'Text',
+  link: 'Link',
+  image: 'Image',
+  color: 'Colour',
+  file: 'File',
+};
 
 // Presigned URLs live 15 minutes; cache per content hash with the
 // fetch time and refetch when stale.
@@ -98,25 +112,18 @@ function useImageUrl(clip: StoredClip, tokens: TokenProvider): string | null {
   return sha && entry?.sha === sha ? entry.url : null;
 }
 
-function footerText(clip: StoredClip): string {
-  const when = relativeTime(clip.createdAt);
+function sourceLabel(clip: StoredClip): string {
   switch (clip.kind) {
     case 'link':
-      return `${domainOf(clip.text ?? '')} · ${when}`;
-    case 'image': {
-      const ext = clip.image ? imageExt(clip.image.file).toUpperCase() : 'IMG';
-      const dims =
-        clip.image?.width && clip.image?.height
-          ? ` · ${clip.image.width} × ${clip.image.height}`
-          : '';
-      return `${ext}${dims} · ${when}`;
-    }
+      return domainOf(clip.text ?? '');
+    case 'image':
+      return clip.sourceApp ?? 'Image';
     case 'file':
-      return `${clip.file ? formatBytes(clip.file.size) : ''} · ${when}`;
+      return clip.file?.name ?? 'File';
     case 'color':
-      return `${clip.text ?? ''} · ${when}`;
+      return clip.sourceApp ?? 'Colour';
     default:
-      return `${clip.sourceApp ?? 'Text'} · ${when}`;
+      return clip.sourceApp ?? 'Text';
   }
 }
 
@@ -124,18 +131,49 @@ export function ClipTile({
   clip,
   tokens,
   onPress,
+  onActions,
 }: {
   clip: StoredClip;
   tokens: TokenProvider;
   onPress: (clip: StoredClip) => void;
+  onActions: (clip: StoredClip) => void;
 }) {
+  const theme = useTheme();
   const imageUrl = useImageUrl(clip, tokens);
   const swatch =
     clip.kind === 'color' && clip.text && isHexColor(clip.text) ? clip.text.trim() : null;
+  const when = relativeTime(clip.createdAt);
 
   return (
-    <Pressable onPress={() => onPress(clip)} style={styles.pressable}>
-      <ThemedView type="backgroundElement" style={styles.tile}>
+    <Pressable
+      onPress={() => onPress(clip)}
+      onLongPress={() => onActions(clip)}
+      style={styles.pressable}>
+      <ThemedView type="surface" style={[styles.tile, { borderColor: theme.border }]}>
+        <View style={styles.kindRow}>
+          <View style={[styles.kindDot, { backgroundColor: KindColors[clip.kind] }]} />
+          <ThemedText
+            style={[styles.kindLabel, { color: theme.textSecondary }]}
+            numberOfLines={1}>
+            {KIND_LABELS[clip.kind]}
+          </ThemedText>
+          {clip.pinned ? (
+            <SymbolView
+              name={{ ios: 'pin.fill', android: 'push_pin', web: 'push_pin' }}
+              size={11}
+              tintColor={theme.primary}
+            />
+          ) : null}
+          <View style={styles.kindSpacer} />
+          <Pressable onPress={() => onActions(clip)} hitSlop={6} style={styles.moreButton}>
+            <SymbolView
+              name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+              size={17}
+              tintColor={theme.textSecondary}
+            />
+          </Pressable>
+        </View>
+
         {clip.kind === 'image' ? (
           <View style={styles.imageFrame}>
             {imageUrl ? (
@@ -147,34 +185,52 @@ export function ClipTile({
                   : 'Image'}
               </ThemedText>
             )}
+            <View style={styles.imageBadgeLeft}>
+              <ThemedText style={[styles.imageBadgeText, { color: theme.onPrimary }]}>Image · {when}</ThemedText>
+            </View>
+            {clip.ocrText ? (
+              <View style={styles.imageBadgeRight}>
+                <ThemedText style={[styles.imageBadgeText, { color: theme.onPrimary }]}>Contains text</ThemedText>
+              </View>
+            ) : null}
           </View>
         ) : swatch ? (
-          <View style={[styles.swatch, { backgroundColor: swatch }]} />
+          <>
+            <View style={[styles.swatch, { backgroundColor: swatch }]} />
+            <ThemedText style={styles.hexText}>{swatch.toUpperCase()}</ThemedText>
+          </>
+        ) : clip.kind === 'link' ? (
+          <View style={styles.previewBlock}>
+            <ThemedText numberOfLines={3} style={styles.linkTitle}>
+              {clip.linkTitle ?? clip.text ?? ''}
+            </ThemedText>
+            <ThemedText
+              numberOfLines={1}
+              style={[styles.linkDomain, { color: KindColors.link }]}>
+              {domainOf(clip.text ?? '')}
+            </ThemedText>
+          </View>
         ) : (
-          <ThemedText type="small" numberOfLines={5} style={styles.preview}>
-            {clip.kind === 'link'
-              ? (clip.linkTitle ?? clip.text ?? '')
-              : clip.kind === 'file'
-                ? (clip.file?.name ?? '')
-                : (clip.text ?? '')}
+          <ThemedText numberOfLines={4} style={styles.preview}>
+            {clip.kind === 'file' ? (clip.file?.name ?? '') : (clip.text ?? '')}
           </ThemedText>
         )}
 
         <View style={styles.footer}>
-          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.footerText}>
-            {footerText(clip)}
+          <ThemedText
+            themeColor="textSecondary"
+            numberOfLines={1}
+            style={styles.footerText}>
+            {when} · {sourceLabel(clip)}
           </ThemedText>
           {clip.board ? (
             <ThemedView type="backgroundSelected" style={styles.boardTag}>
-              <ThemedText type="small" numberOfLines={1} style={styles.boardTagText}>
+              <ThemedText
+                numberOfLines={1}
+                style={[styles.boardTagText, { color: theme.boardTagText }]}>
                 {clip.board}
               </ThemedText>
             </ThemedView>
-          ) : null}
-          {clip.pinned ? (
-            <ThemedText type="small" style={styles.pinned}>
-              PINNED
-            </ThemedText>
           ) : null}
         </View>
       </ThemedView>
@@ -186,25 +242,62 @@ const styles = StyleSheet.create({
   pressable: { flex: 1 },
   tile: {
     flex: 1,
-    borderRadius: 14,
-    padding: Spacing.two,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
     gap: Spacing.two,
-    minHeight: 132,
+    minHeight: 118,
   },
-  preview: { flex: 1, lineHeight: 19 },
+  kindRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22 },
+  kindDot: { width: 8, height: 8, borderRadius: 4 },
+  kindLabel: {
+    ...TypeScale.tileKind,
+    textTransform: 'uppercase',
+  },
+  kindSpacer: { flex: 1 },
+  moreButton: {
+    width: 30,
+    height: 30,
+    marginTop: -6,
+    marginRight: -6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  preview: { ...TypeScale.tilePreview, flex: 1 },
+  previewBlock: { flex: 1, gap: 3 },
+  linkTitle: { fontSize: 13.5, fontWeight: '700', lineHeight: 18 },
+  linkDomain: { fontSize: 12, fontWeight: '700' },
   imageFrame: {
-    flex: 1,
-    borderRadius: 8,
+    height: 104,
+    borderRadius: 10,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 84,
   },
   image: { width: '100%', height: '100%', position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  swatch: { flex: 1, borderRadius: 8, minHeight: 84 },
+  imageBadgeLeft: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    backgroundColor: 'rgba(18, 33, 29, 0.72)',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  imageBadgeRight: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    backgroundColor: 'rgba(18, 33, 29, 0.72)',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  imageBadgeText: { fontSize: 10, fontWeight: '700' },
+  swatch: { height: 62, borderRadius: 10 },
+  hexText: { fontFamily: Fonts.mono, fontSize: 14.5 },
   footer: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  footerText: { flex: 1, fontSize: 11 },
+  footerText: { ...TypeScale.tileFooter, flex: 1 },
   boardTag: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, maxWidth: 96 },
   boardTagText: { fontSize: 10, fontWeight: '700' },
-  pinned: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
 });

@@ -43,8 +43,6 @@ export function ThemedText({ style, type = 'default', themeColor, ...rest }: The
   } else if (Platform.OS !== 'web') {
     if (flat?.fontFamily) {
       fontFamily = flat.fontFamily;
-    } else if (type === 'title') {
-      fontFamily = FontFamilies.wordmark;
     } else {
       fontFamily = sansFamily(weight);
     }
