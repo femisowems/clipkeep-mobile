@@ -11,6 +11,17 @@ import type { StoredClip } from './types';
  * the same discipline the Mac's sync engine uses.
  */
 
+/** Meta keys for the Settings device preferences. They are
+ *  declared up here because the sign-out wipe (below) must
+ *  preserve them alongside the snippet memory: preferences
+ *  are this phone's choices, not account data. */
+export const PREF_SYNC_ENABLED_KEY = 'prefSyncEnabled';
+export const PREF_WIFI_ONLY_KEY = 'prefWifiOnly';
+export const PREF_SKIP_DUPLICATES_KEY = 'prefSkipDuplicates';
+export const PREF_SECRETS_LOCAL_ONLY_KEY = 'prefSecretsLocalOnly';
+export const PREF_EXCLUDE_CREDENTIALS_KEY = 'prefExcludeCredentials';
+export const PREF_HISTORY_LIMIT_KEY = 'prefHistoryLimit';
+
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 function db(): Promise<SQLite.SQLiteDatabase> {
@@ -37,6 +48,15 @@ function db(): Promise<SQLite.SQLiteDatabase> {
     // dirty=1. (ALTER fails when the column already exists.)
     try {
       await database.execAsync('ALTER TABLE clips ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0');
+    } catch {
+      // Column already present.
+    }
+    // Settings/Privacy migration: a row flagged secret=1 was
+    // detected as sensitive at capture. It lives only in this
+    // column — never in the payload — so it can never ride the
+    // wire format, and the push queries filter it out.
+    try {
+      await database.execAsync('ALTER TABLE clips ADD COLUMN secret INTEGER NOT NULL DEFAULT 0');
     } catch {
       // Column already present.
     }
@@ -137,26 +157,34 @@ export async function countPinned(): Promise<number> {
 
 /** Drop the synced library (sign-out). The next sign-in re-pulls
  *  from rev 0, so the clips and the pull watermark go — but the
- *  device-local snippet memory (the remembered fill-in answers and
- *  the {myName} profile name) is NOT account data: it is kept on
- *  this phone only, by design, and survives sign-out. */
+ *  device-local data is NOT account data: the snippet memory
+ *  (the remembered fill-in answers and the {myName} profile
+ *  name) and the Settings preferences are this phone's own,
+ *  kept by design, and survive sign-out. */
 export async function wipeLocalStore(): Promise<void> {
   const database = await db();
   await database.execAsync(
     `DELETE FROM clips;
-     DELETE FROM meta WHERE key NOT IN ('${SNIPPET_ANSWERS_KEY}', '${SNIPPET_NAME_KEY}');`,
+     DELETE FROM meta WHERE key NOT IN (
+       '${SNIPPET_ANSWERS_KEY}', '${SNIPPET_NAME_KEY}',
+       '${PREF_SYNC_ENABLED_KEY}', '${PREF_WIFI_ONLY_KEY}',
+       '${PREF_SKIP_DUPLICATES_KEY}', '${PREF_SECRETS_LOCAL_ONLY_KEY}',
+       '${PREF_EXCLUDE_CREDENTIALS_KEY}', '${PREF_HISTORY_LIMIT_KEY}'
+     );`,
   );
 }
 
 // MARK: - Slice 2: local capture + push bookkeeping
 
 /** Insert a clip created on this device. It starts at rev 0 with
- *  dirty=1 — the push pass assigns its server rev. */
-export async function insertLocalClip(clip: StoredClip): Promise<void> {
+ *  dirty=1 — the push pass assigns its server rev. A clip the
+ *  capture funnel flagged secret is stored with secret=1: the
+ *  push queries exclude it, so it stays on this phone only. */
+export async function insertLocalClip(clip: StoredClip, secret = false): Promise<void> {
   const database = await db();
   await database.runAsync(
-    `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, dirty)
-     VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1)`,
+    `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, dirty, secret)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1, ?)`,
     clip.id,
     clip.kind,
     clip.board,
@@ -164,7 +192,19 @@ export async function insertLocalClip(clip: StoredClip): Promise<void> {
     clip.deleted ? 1 : 0,
     clip.createdAt,
     JSON.stringify({ ...clip, rev: 0 }),
+    secret ? 1 : 0,
   );
+}
+
+/** Ids of the live clips marked secret (this phone only). The
+ *  flag is deliberately not part of the record, so the UI asks
+ *  for the id set when it needs to badge them. */
+export async function listSecretClipIds(): Promise<Set<string>> {
+  const database = await db();
+  const rows = await database.getAllAsync<{ id: string }>(
+    'SELECT id FROM clips WHERE secret = 1 AND deleted = 0',
+  );
+  return new Set(rows.map((row) => row.id));
 }
 
 /** Clips with changes the server has not accepted yet, oldest first
@@ -174,7 +214,7 @@ export async function insertLocalClip(clip: StoredClip): Promise<void> {
 export async function listPendingPush(): Promise<StoredClip[]> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
-    'SELECT payload FROM clips WHERE dirty = 1 AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC',
+    'SELECT payload FROM clips WHERE dirty = 1 AND secret = 0 AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC',
   );
   return rows.map((row) => JSON.parse(row.payload) as StoredClip);
 }
@@ -182,7 +222,7 @@ export async function listPendingPush(): Promise<StoredClip[]> {
 export async function countPendingPush(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND (deleted = 0 OR rev > 0)',
+    'SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND secret = 0 AND (deleted = 0 OR rev > 0)',
   );
   return row?.n ?? 0;
 }
@@ -413,4 +453,146 @@ export async function getSnippetName(): Promise<string> {
 
 export async function setSnippetName(name: string): Promise<void> {
   await setMeta(SNIPPET_NAME_KEY, name);
+}
+
+// MARK: - History retention (Settings → History)
+
+/** Tombstone the oldest unpinned live clips until the live
+ *  unpinned count fits the limit (0 = Forever, no-op). Deletes
+ *  ride the ordinary mutation path, so a synced clip's
+ *  tombstone pushes like any other delete and the clip cannot
+ *  resurrect from the cloud; a never-synced clip (a secret,
+ *  or one still awaiting its first push) is dropped outright
+ *  by the same path. Pinned clips are exempt — pinning is the
+ *  user's keep-forever mark. Returns how many were removed. */
+export async function enforceHistoryLimit(limit: number): Promise<number> {
+  if (!Number.isFinite(limit) || limit <= 0) return 0;
+  const database = await db();
+  const row = await database.getFirstAsync<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM clips WHERE deleted = 0 AND pinned = 0',
+  );
+  const over = (row?.n ?? 0) - limit;
+  if (over <= 0) return 0;
+  const oldest = await database.getAllAsync<{ id: string }>(
+    'SELECT id FROM clips WHERE deleted = 0 AND pinned = 0 ORDER BY createdAt ASC LIMIT ?',
+    over,
+  );
+  for (const clip of oldest) {
+    await mutateClip(clip.id, { deleted: true });
+  }
+  return oldest.length;
+}
+
+/** Tombstone every live clip (Settings → Clear history),
+ *  pinned included. Same propagation as enforceHistoryLimit:
+ *  the tombstones push on the next sync pass, so the cleared
+ *  clips stay cleared on the other devices too. Returns how
+ *  many were cleared. */
+export async function clearAllHistory(): Promise<number> {
+  const database = await db();
+  const rows = await database.getAllAsync<{ id: string }>(
+    'SELECT id FROM clips WHERE deleted = 0',
+  );
+  for (const clip of rows) {
+    await mutateClip(clip.id, { deleted: true });
+  }
+  return rows.length;
+}
+
+// MARK: - Settings device preferences (local only)
+
+/**
+ * The Settings toggles and the history limit, stored as meta
+ * keys. Like the snippet memory above, they are this phone's
+ * own choices — the wipe preserves their keys, so they survive
+ * sign-out. Defaults match the behaviour the app shipped with:
+ * sync on, duplicate-skipping on, sensitive clips kept local,
+ * credentials not hard-excluded, history kept forever.
+ */
+
+async function getPrefBool(key: string, fallback: boolean): Promise<boolean> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    key,
+  );
+  if (!row) return fallback;
+  return row.value === '1';
+}
+
+async function setPrefBool(key: string, value: boolean): Promise<void> {
+  await setMeta(key, value ? '1' : '0');
+}
+
+/** Sync master toggle: off means no push and no pull; captures
+ *  and mutations keep queueing locally (dirty=1) until it is
+ *  switched back on. */
+export function getSyncEnabled(): Promise<boolean> {
+  return getPrefBool(PREF_SYNC_ENABLED_KEY, true);
+}
+
+export function setSyncEnabled(value: boolean): Promise<void> {
+  return setPrefBool(PREF_SYNC_ENABLED_KEY, value);
+}
+
+/** Wi-Fi-only sync: image uploads wait for a Wi-Fi connection.
+ *  The gate itself lives in the push pass (api.ts) and needs
+ *  the expo-network native module; the preference is stored
+ *  here like the others. */
+export function getWifiOnlySync(): Promise<boolean> {
+  return getPrefBool(PREF_WIFI_ONLY_KEY, false);
+}
+
+export function setWifiOnlySync(value: boolean): Promise<void> {
+  return setPrefBool(PREF_WIFI_ONLY_KEY, value);
+}
+
+/** Skip duplicates: the capture funnel refuses a clip identical
+ *  to the newest one. On by default — that is the behaviour the
+ *  app shipped with. */
+export function getSkipDuplicates(): Promise<boolean> {
+  return getPrefBool(PREF_SKIP_DUPLICATES_KEY, true);
+}
+
+export function setSkipDuplicates(value: boolean): Promise<void> {
+  return setPrefBool(PREF_SKIP_DUPLICATES_KEY, value);
+}
+
+/** Sensitive clips stay on this phone: capture-time detection
+ *  marks secrets and they never sync. On by default. */
+export function getSecretsLocalOnly(): Promise<boolean> {
+  return getPrefBool(PREF_SECRETS_LOCAL_ONLY_KEY, true);
+}
+
+export function setSecretsLocalOnly(value: boolean): Promise<void> {
+  return setPrefBool(PREF_SECRETS_LOCAL_ONLY_KEY, value);
+}
+
+/** Exclude passwords: content detected as a credential is
+ *  refused at capture, not saved at all. Off by default —
+ *  with the toggle above on, a deliberately saved password is
+ *  still protected (it stays on this phone); exclusion is the
+ *  stronger, opt-in step. */
+export function getExcludeCredentials(): Promise<boolean> {
+  return getPrefBool(PREF_EXCLUDE_CREDENTIALS_KEY, false);
+}
+
+export function setExcludeCredentials(value: boolean): Promise<void> {
+  return setPrefBool(PREF_EXCLUDE_CREDENTIALS_KEY, value);
+}
+
+/** History limit: how many unpinned clips to keep. 0 = Forever
+ *  (the shipped behaviour, and the default). */
+export async function getHistoryLimit(): Promise<number> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    PREF_HISTORY_LIMIT_KEY,
+  );
+  const parsed = row ? Number.parseInt(row.value, 10) : 0;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export async function setHistoryLimit(limit: number): Promise<void> {
+  await setMeta(PREF_HISTORY_LIMIT_KEY, String(Math.max(0, Math.floor(limit))));
 }

@@ -2,6 +2,7 @@ import { API_BASE } from './config';
 import {
   applyPullPage,
   getLastRev,
+  getSyncEnabled,
   listPendingPush,
   markPushed,
   markPushRejected,
@@ -53,8 +54,11 @@ async function pullPage(sinceRev: number, tokens: TokenProvider): Promise<PullPa
 }
 
 /** Pull every page since the stored watermark, applying each page
- *  before advancing. Returns how many records changed. */
+ *  before advancing. Returns how many records changed. With the
+ *  Sync master toggle off this is a no-op — nothing moves in
+ *  either direction until the user turns sync back on. */
 export async function pullAll(tokens: TokenProvider): Promise<number> {
+  if (!(await getSyncEnabled())) return 0;
   let sinceRev = await getLastRev();
   let changed = 0;
   for (;;) {
@@ -184,6 +188,9 @@ export interface PushSummary {
  *  Per-item outcomes are applied back to the store — an LWW loss
  *  adopts the server's version; a rejected record stops retrying. */
 export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
+  // The Sync master toggle gates the whole pass: with sync off,
+  // local changes keep queueing (dirty=1) and nothing is sent.
+  if (!(await getSyncEnabled())) return { pushed: 0, failed: 0 };
   // Repair pre-fix image digests first — a migrated clip must
   // be picked up by this same pass. Fail-soft: migration must
   // never block the push itself.
@@ -243,4 +250,18 @@ export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
     }
   }
   return { pushed, failed };
+}
+
+// MARK: - Account
+
+/** Delete the account and its entire cloud library (the
+ *  backend's DELETE /account). Irreversible: the caller is
+ *  responsible for the double confirmation, and for ending
+ *  the local session once this resolves. A failure throws and
+ *  leaves the account — and the session — untouched. */
+export async function deleteAccount(tokens: TokenProvider): Promise<void> {
+  const res = await authedFetch('/account', { method: 'DELETE' }, tokens);
+  if (!res.ok) {
+    throw new Error(`Delete account failed (${res.status}).`);
+  }
 }

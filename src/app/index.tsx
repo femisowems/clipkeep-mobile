@@ -30,9 +30,13 @@ import {
   addExtraBoard,
   countPendingPush,
   countPinned,
+  enforceHistoryLimit,
+  getHistoryLimit,
+  getSyncEnabled,
   listBoards,
   listClips,
   listExtraBoards,
+  listSecretClipIds,
   mutateClip,
   type BoardCount,
 } from '@/lib/db';
@@ -96,6 +100,12 @@ export default function GalleryScreen() {
   const [note, setNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<StoredClip | null>(null);
   const [actionsClip, setActionsClip] = useState<StoredClip | null>(null);
+  // Settings state the Gallery reflects: the Sync master
+  // toggle (the pill gains its "Sync off" state) and the set
+  // of secret clip ids (badged on their tiles — the flag is a
+  // store column, never a record field).
+  const [syncOff, setSyncOff] = useState(false);
+  const [secretIds, setSecretIds] = useState<Set<string>>(new Set());
   // The clip that just landed (capture or share) — its tile
   // plays the Design C flash. Cleared by the tile when the
   // animation ends, with a timeout backstop below.
@@ -115,12 +125,14 @@ export default function GalleryScreen() {
   }, [freshId]);
 
   const reload = useCallback(async () => {
-    const [all, boardCounts, extras, pinned, pending] = await Promise.all([
+    const [all, boardCounts, extras, pinned, pending, enabled, secrets] = await Promise.all([
       listClips(),
       listBoards(),
       listExtraBoards(),
       countPinned(),
       countPendingPush(),
+      getSyncEnabled(),
+      listSecretClipIds(),
     ]);
     const known = new Set(boardCounts.map((b) => b.name));
     const merged = [
@@ -131,6 +143,8 @@ export default function GalleryScreen() {
     setBoards(merged);
     setPinnedCount(pinned);
     setPendingCount(pending);
+    setSyncOff(!enabled);
+    setSecretIds(secrets);
   }, []);
 
   /** Push local changes, then pull + apply + reload, with no state
@@ -141,6 +155,12 @@ export default function GalleryScreen() {
     try {
       const summary = await pushPending(tokens);
       await pullAll(tokens);
+      // Retention runs after the pull, when the count sees
+      // the full library; tombstones it creates push in the
+      // same pass. (With sync off both sync calls no-op and
+      // the trim still applies locally.)
+      const trimmed = await enforceHistoryLimit(await getHistoryLimit());
+      if (trimmed > 0) await pushPending(tokens);
       await reload();
       return summary.failed === 0;
     } catch {
@@ -158,8 +178,12 @@ export default function GalleryScreen() {
 
   // The mockup's sync pill is a button ("Tap to sync now").
   const tapSync = useCallback(() => {
+    if (syncOff) {
+      setNote('Sync is off — turn it on in Settings → Sync.');
+      return;
+    }
     if (!syncing) void sync();
-  }, [syncing, sync]);
+  }, [syncing, sync, syncOff]);
 
   useEffect(() => {
     let cancelled = false;
@@ -196,9 +220,17 @@ export default function GalleryScreen() {
       setFreshId(result.clip.id);
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
       const ok = await doSync();
-      setNote(ok ? 'Saved and synced ✓' : 'Saved on this phone — will sync when you reconnect.');
+      setNote(
+        result.secret
+          ? 'Saved on this phone only — it looks sensitive, so it never syncs.'
+          : ok
+            ? 'Saved and synced ✓'
+            : 'Saved on this phone — will sync when you reconnect.',
+      );
     } else if (result.status === 'duplicate') {
       setNote("That's already your newest clip.");
+    } else if (result.status === 'excluded') {
+      setNote(result.message);
     } else if (result.status === 'empty') {
       setNote('Nothing to save — copy something first, then tap Save.');
     } else {
@@ -226,9 +258,17 @@ export default function GalleryScreen() {
           await reload();
           setFreshId(result.clip.id);
           const ok = await doSync();
-          setNote(ok ? 'Shared clip saved and synced ✓' : 'Shared clip saved on this phone.');
+          setNote(
+            result.secret
+              ? 'Shared clip saved on this phone only — it looks sensitive, so it never syncs.'
+              : ok
+                ? 'Shared clip saved and synced ✓'
+                : 'Shared clip saved on this phone.',
+          );
         } else if (result.status === 'duplicate') {
           setNote("That shared clip is already your newest clip.");
+        } else if (result.status === 'excluded') {
+          setNote(result.message);
         }
       } else if (sharedImage) {
         const result = await captureSharedImage(sharedImage);
@@ -342,16 +382,24 @@ export default function GalleryScreen() {
                 <View
                   style={[
                     styles.pillDot,
-                    { backgroundColor: pendingCount > 0 ? theme.snippet : theme.pillDot },
+                    {
+                      backgroundColor: syncOff
+                        ? theme.textSecondary
+                        : pendingCount > 0
+                          ? theme.snippet
+                          : theme.pillDot,
+                    },
                   ]}
                 />
               )}
               <ThemedText style={[styles.pillText, { color: theme.pillText }]}>
                 {syncing
                   ? 'Syncing…'
-                  : pendingCount > 0
-                    ? `${pendingCount} to sync`
-                    : 'Synced · AWS'}
+                  : syncOff
+                    ? 'Sync off'
+                    : pendingCount > 0
+                      ? `${pendingCount} to sync`
+                      : 'Synced · AWS'}
               </ThemedText>
             </Pressable>
             <Pressable
@@ -493,11 +541,21 @@ export default function GalleryScreen() {
                 <View
                   style={[
                     styles.pillDot,
-                    { backgroundColor: pendingCount > 0 ? theme.snippet : theme.pillDot },
+                    {
+                      backgroundColor: syncOff
+                        ? theme.textSecondary
+                        : pendingCount > 0
+                          ? theme.snippet
+                          : theme.pillDot,
+                    },
                   ]}
                 />
                 <ThemedText style={[styles.pillText, { color: theme.pillText }]}>
-                  {pendingCount > 0 ? `${pendingCount} to sync` : 'Synced · AWS'}
+                  {syncOff
+                    ? 'Sync off'
+                    : pendingCount > 0
+                      ? `${pendingCount} to sync`
+                      : 'Synced · AWS'}
                 </ThemedText>
               </Pressable>
             </View>
@@ -593,6 +651,7 @@ export default function GalleryScreen() {
                 onActions={setActionsClip}
                 fresh={item.id === freshId}
                 onFlashDone={handleFlashDone}
+                secret={secretIds.has(item.id)}
               />
             )}
             refreshControl={<RefreshControl refreshing={syncing} onRefresh={sync} />}
@@ -658,6 +717,7 @@ export default function GalleryScreen() {
         boards={boards}
         onMutate={mutateSelected}
         onClose={() => setSelected(null)}
+        secret={selected ? secretIds.has(selected.id) : false}
       />
 
       <ClipActions
