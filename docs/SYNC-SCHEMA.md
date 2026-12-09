@@ -1,8 +1,8 @@
 # ClipKeep sync schema — wire format v1
 
 Vendored from `femisowems/clipkeep` → `MOBILE-C-RESEARCH.md` §5.2 (Nov 22,
-2026) and the shipped backend contract (`femisowems/clipkeep-backend`,
-SYNC-ENGINE-DESIGN.md). This file is the mobile repo's copy of the contract;
+2026) and the shipped backend contract described in the Mac repo's
+SYNC-ENGINE-DESIGN.md. This file is the mobile repo's copy of the contract;
 the Mac app and the backend already speak it. If the contract ever changes,
 it changes here and in the Mac repo together, with contract tests on both
 sides.
