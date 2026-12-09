@@ -135,11 +135,17 @@ export async function countPinned(): Promise<number> {
   return row?.n ?? 0;
 }
 
-/** Drop everything local (sign-out). The next sign-in re-pulls from
- *  rev 0. */
+/** Drop the synced library (sign-out). The next sign-in re-pulls
+ *  from rev 0, so the clips and the pull watermark go — but the
+ *  device-local snippet memory (the remembered fill-in answers and
+ *  the {myName} profile name) is NOT account data: it is kept on
+ *  this phone only, by design, and survives sign-out. */
 export async function wipeLocalStore(): Promise<void> {
   const database = await db();
-  await database.execAsync('DELETE FROM clips; DELETE FROM meta;');
+  await database.execAsync(
+    `DELETE FROM clips;
+     DELETE FROM meta WHERE key NOT IN ('${SNIPPET_ANSWERS_KEY}', '${SNIPPET_NAME_KEY}');`,
+  );
 }
 
 // MARK: - Slice 2: local capture + push bookkeeping
