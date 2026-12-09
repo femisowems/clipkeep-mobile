@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,7 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Spacing } from '@/constants/theme';
+import { FontFamilies, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { AuthError } from '@/lib/cognito';
 import { useSession } from '@/lib/session';
@@ -97,7 +98,11 @@ export function SignInScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.content}>
           <View style={styles.header}>
-            <ThemedText type="title">ClipKeep</ThemedText>
+            <Image source={require('@/assets/images/icon.png')} style={styles.logo} />
+            <View style={styles.wordmarkRow}>
+              <ThemedText style={styles.wordmark}>Clip</ThemedText>
+              <ThemedText style={[styles.wordmark, { color: theme.brand }]}>Keep</ThemedText>
+            </View>
             <ThemedText type="small" themeColor="textSecondary" style={styles.subtitle}>
               {step === 'email'
                 ? 'Sign in with your email — we send you a code. Same account as ClipKeep on your Mac.'
@@ -105,41 +110,54 @@ export function SignInScreen() {
             </ThemedText>
           </View>
 
-          {step === 'email' ? (
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              placeholder="you@example.com"
-              placeholderTextColor={theme.textSecondary}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="email"
-              editable={!busy}
-              onSubmitEditing={sendCode}
-              style={[
-                styles.input,
-                { color: theme.text, backgroundColor: theme.backgroundElement },
-              ]}
-            />
-          ) : (
-            <TextInput
-              value={code}
-              onChangeText={setCode}
-              placeholder="One-time code"
-              placeholderTextColor={theme.textSecondary}
-              keyboardType="number-pad"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="one-time-code"
-              editable={!busy}
-              onSubmitEditing={verify}
-              style={[
-                styles.input,
-                { color: theme.text, backgroundColor: theme.backgroundElement },
-              ]}
-            />
-          )}
+          <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+            <ThemedText style={[styles.fieldLabel, { color: theme.textSecondary }]}>
+              {step === 'email' ? 'EMAIL' : 'CODE'}
+            </ThemedText>
+            {step === 'email' ? (
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="you@example.com"
+                placeholderTextColor={theme.placeholder}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                editable={!busy}
+                onSubmitEditing={sendCode}
+                style={[
+                  styles.input,
+                  {
+                    color: theme.text,
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                  },
+                ]}
+              />
+            ) : (
+              <TextInput
+                value={code}
+                onChangeText={setCode}
+                placeholder="One-time code"
+                placeholderTextColor={theme.placeholder}
+                keyboardType="number-pad"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="one-time-code"
+                editable={!busy}
+                onSubmitEditing={verify}
+                style={[
+                  styles.input,
+                  {
+                    color: theme.text,
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                  },
+                ]}
+              />
+            )}
+          </ThemedView>
 
           {error ? (
             <ThemedText type="small" style={{ color: theme.danger }}>
@@ -152,6 +170,7 @@ export function SignInScreen() {
             disabled={busy || (step === 'email' ? !email.trim() : !code.trim())}
             style={({ pressed }) => [
               styles.primaryButton,
+              { backgroundColor: theme.primary },
               (pressed || busy) && styles.pressed,
               (step === 'email' ? !email.trim() : !code.trim()) && styles.disabled,
             ]}>
@@ -163,6 +182,10 @@ export function SignInScreen() {
               </ThemedText>
             )}
           </Pressable>
+
+          <ThemedText type="small" themeColor="textSecondary" style={styles.syncLine}>
+            One account syncs Mac, iOS, Android & Web
+          </ThemedText>
 
           {step === 'code' ? (
             <View style={styles.linkRow}>
@@ -176,18 +199,18 @@ export function SignInScreen() {
           ) : (
             <>
               <View style={styles.dividerRow}>
-                <View style={[styles.dividerLine, { backgroundColor: theme.backgroundSelected }]} />
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
                 <ThemedText type="small" themeColor="textSecondary">
                   or
                 </ThemedText>
-                <View style={[styles.dividerLine, { backgroundColor: theme.backgroundSelected }]} />
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
               </View>
               <Pressable
                 onPress={google}
                 disabled={busy || googleBusy}
                 style={({ pressed }) => [
                   styles.googleButton,
-                  { borderColor: theme.backgroundSelected },
+                  { borderColor: theme.border },
                   (pressed || googleBusy) && styles.pressed,
                 ]}>
                 {googleBusy ? (
@@ -220,16 +243,28 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
   },
-  header: { gap: Spacing.two, marginBottom: Spacing.two },
-  subtitle: { lineHeight: 20 },
+  header: { gap: Spacing.two, marginBottom: Spacing.two, alignItems: 'center' },
+  logo: { width: 54, height: 54, borderRadius: 13 },
+  wordmarkRow: { flexDirection: 'row' },
+  wordmark: { fontFamily: FontFamilies.wordmark, fontSize: 22 },
+  subtitle: { lineHeight: 20, textAlign: 'center' },
+  card: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  fieldLabel: { fontSize: 11.5, fontWeight: '800', letterSpacing: 0.5 },
+  syncLine: { textAlign: 'center' },
   input: {
-    borderRadius: 12,
+    borderWidth: 1,
+    borderRadius: 10,
     paddingHorizontal: Spacing.three,
-    paddingVertical: 14,
+    paddingVertical: 12,
     fontSize: 16,
+    fontFamily: FontFamilies.sans[500],
   },
   primaryButton: {
-    backgroundColor: BRAND_ACCENT,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
