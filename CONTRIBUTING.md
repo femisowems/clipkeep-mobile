@@ -49,7 +49,7 @@ Expo, EAS, or React Native API:
 ## Sync contract
 
 The wire format is documented in `docs/SYNC-SCHEMA.md`. The source of
-truth is `lambda/shared.ts` in `femisowems/clipkeep-backend`. Contract
+truth is the backend's `lambda/shared.ts`. Contract
 changes land in the backend, this repo, and the Mac repo together.
 
 ## Secrets

@@ -168,8 +168,8 @@ Builds run on Expo's cloud (EAS) under the **@starterdev** org.
 - Dependabot watches npm + GitHub Actions; Expo/RN majors are
   manual by design.
 
-## The other ClipKeep repos
+## The other ClipKeep repo
 
 - [clipkeep](https://github.com/femisowems/clipkeep) — the Mac app
-- [clipkeep-backend](https://github.com/femisowems/clipkeep-backend)
-  — the AWS backend (private): Cognito, the sync API, DynamoDB, S3
+
+The AWS backend (Cognito, the sync API, DynamoDB, S3) is private.
