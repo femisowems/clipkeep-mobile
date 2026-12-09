@@ -45,6 +45,9 @@ export const Colors = {
     pillBorder: '#CFE3DE',
     pillText: '#0A5F55',
     pillDot: '#0E7C6F',
+    /** Fresh-clip flash: the tint a just-captured tile flashes
+     *  from before settling back to the surface colour. */
+    flashTint: '#D9F2EC',
   },
   dark: {
     text: '#EDF2F7',
@@ -71,6 +74,7 @@ export const Colors = {
     pillBorder: '#2B313E',
     pillText: '#7DD3C8',
     pillDot: '#7DD3C8',
+    flashTint: '#134E4A',
   },
 } as const;
 

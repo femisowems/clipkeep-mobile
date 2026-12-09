@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -9,7 +9,7 @@ import { Fonts, KindColors, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
-import { domainOf, isHexColor, relativeTime } from '@/lib/format';
+import { domainOf, isCodeLikeText, isHexColor, relativeTime } from '@/lib/format';
 import type { StoredClip } from '@/lib/types';
 
 /**
@@ -132,17 +132,44 @@ export function ClipTile({
   tokens,
   onPress,
   onActions,
+  fresh = false,
+  onFlashDone,
 }: {
   clip: StoredClip;
   tokens: TokenProvider;
   onPress: (clip: StoredClip) => void;
   onActions: (clip: StoredClip) => void;
+  /** True for the clip that just landed via capture/share — it
+   *  plays the Design C flash (teal ring + tint fade) once. */
+  fresh?: boolean;
+  onFlashDone?: (id: string) => void;
 }) {
   const theme = useTheme();
   const imageUrl = useImageUrl(clip, tokens);
   const swatch =
     clip.kind === 'color' && clip.text && isHexColor(clip.text) ? clip.text.trim() : null;
   const when = relativeTime(clip.createdAt);
+  const monoPreview =
+    clip.kind === 'text' && clip.text ? isCodeLikeText(clip.text) : false;
+
+  // The fresh-clip flash: a teal ring plus a tint that starts
+  // solid and fades to the surface colour over ~1.6s, matching
+  // the mockup's flashbg timing. Plays once per clip id.
+  const [flash] = useState(() => new Animated.Value(0));
+  const flashedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!fresh || flashedFor.current === clip.id) return;
+    flashedFor.current = clip.id;
+    flash.setValue(1);
+    const anim = Animated.timing(flash, {
+      toValue: 0,
+      duration: 1600,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    anim.start(() => onFlashDone?.(clip.id));
+    return () => anim.stop();
+  }, [fresh, clip.id, flash, onFlashDone]);
 
   return (
     <Pressable
@@ -190,7 +217,7 @@ export function ClipTile({
             </View>
             {clip.ocrText ? (
               <View style={styles.imageBadgeRight}>
-                <ThemedText style={[styles.imageBadgeText, { color: theme.onPrimary }]}>Contains text</ThemedText>
+                <ThemedText style={[styles.imageBadgeText, styles.ocrFlagText]}>Contains text</ThemedText>
               </View>
             ) : null}
           </View>
@@ -211,7 +238,9 @@ export function ClipTile({
             </ThemedText>
           </View>
         ) : (
-          <ThemedText numberOfLines={4} style={styles.preview}>
+          <ThemedText
+            numberOfLines={4}
+            style={monoPreview ? styles.monoPreview : styles.preview}>
             {clip.kind === 'file' ? (clip.file?.name ?? '') : (clip.text ?? '')}
           </ThemedText>
         )}
@@ -233,6 +262,24 @@ export function ClipTile({
             </ThemedView>
           ) : null}
         </View>
+        {fresh ? (
+          <>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.flashTint,
+                { backgroundColor: theme.flashTint, opacity: flash },
+              ]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.flashRing,
+                { borderColor: theme.primary, opacity: flash },
+              ]}
+            />
+          </>
+        ) : null}
       </ThemedView>
     </Pressable>
   );
@@ -264,12 +311,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   preview: { ...TypeScale.tilePreview, flex: 1 },
+  monoPreview: { fontFamily: Fonts.mono, fontSize: 15, lineHeight: 21, flex: 1 },
   previewBlock: { flex: 1, gap: 3 },
   linkTitle: { fontSize: 13.5, fontWeight: '700', lineHeight: 18 },
   linkDomain: { fontSize: 12, fontWeight: '700' },
   imageFrame: {
     height: 104,
-    borderRadius: 10,
+    // Full-bleed: the mockup's image tile runs the photo to the
+    // card's edges, so the frame cancels the tile's padding.
+    marginHorizontal: -12,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -288,12 +338,32 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 6,
     bottom: 6,
-    backgroundColor: 'rgba(18, 33, 29, 0.72)',
+    // The mockup's OCR flag is a near-white pill with deep
+    // purple text (the left "Image · time" badge stays dark).
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderRadius: 6,
     paddingHorizontal: 6,
     paddingVertical: 3,
   },
   imageBadgeText: { fontSize: 10, fontWeight: '700' },
+  ocrFlagText: { color: '#4C1D95', fontSize: 9.5, fontWeight: '800' },
+  flashTint: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 16,
+  },
+  flashRing: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 16,
+    borderWidth: 3,
+  },
   swatch: { height: 62, borderRadius: 10 },
   hexText: { fontFamily: Fonts.mono, fontSize: 14.5 },
   footer: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
