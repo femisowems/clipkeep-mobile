@@ -13,6 +13,12 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
       ? path.slice('clipkeep://'.length)
       : path;
     const [pathname, query = ''] = withoutScheme.split('?');
+    if (pathname === '/capture' || pathname === 'capture') {
+      // The Quick Settings tile's deep link: not a screen of
+      // its own — the Gallery sees the capture flag and saves
+      // the current clipboard.
+      return '/?capture=1';
+    }
     if (pathname === '/auth' || pathname === 'auth') {
       const code = new URLSearchParams(query.split('#')[0]).get('code');
       if (code) stashGoogleAuthCode(code);
