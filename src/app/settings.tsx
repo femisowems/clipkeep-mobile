@@ -590,13 +590,14 @@ export default function SettingsScreen() {
               <ThemedText type="small" themeColor="textSecondary">
                 {UPDATE_LINE}
               </ThemedText>
-              <ThemedText type="small">Built by Femi Sowemimo · StarterDev</ThemedText>
+              <ThemedText type="small">StarterDev</ThemedText>
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <LinkRow label="starterdev.com" url="https://starterdev.com" />
               <LinkRow label="ClipKeep on GitHub" url="https://github.com/femisowems/clipkeep-mobile" />
+              <LinkRow label="Privacy policy" url="https://clipkeep.starterdev.com/privacy" />
               <LinkRow
-                label="Privacy policy"
-                url="https://clipkeep.starterdev.com/privacy"
+                label="Send feedback"
+                url="mailto:clipkeep@starterdev.com?subject=ClipKeep%20feedback"
                 last
               />
             </ThemedView>
