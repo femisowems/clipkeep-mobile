@@ -6,6 +6,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Text,
   TextInput,
   View,
 } from 'react-native';
@@ -99,10 +100,10 @@ export function SignInScreen() {
           style={styles.content}>
           <View style={styles.header}>
             <Image source={require('@/assets/images/icon.png')} style={styles.logo} />
-            <View style={styles.wordmarkRow}>
-              <ThemedText style={styles.wordmark}>Clip</ThemedText>
-              <ThemedText style={[styles.wordmark, { color: theme.brand }]}>Keep</ThemedText>
-            </View>
+            <ThemedText numberOfLines={1} adjustsFontSizeToFit style={styles.wordmark}>
+              Clip
+              <Text style={{ color: theme.brand }}>Keep</Text>
+            </ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={styles.subtitle}>
               {step === 'email'
                 ? 'Sign in with your email — we send you a code. Same account as ClipKeep on your Mac.'
@@ -245,7 +246,6 @@ const styles = StyleSheet.create({
   },
   header: { gap: Spacing.two, marginBottom: Spacing.two, alignItems: 'center' },
   logo: { width: 54, height: 54, borderRadius: 13 },
-  wordmarkRow: { flexDirection: 'row' },
   wordmark: { fontFamily: FontFamilies.wordmark, fontSize: 22 },
   subtitle: { lineHeight: 20, textAlign: 'center' },
   card: {
