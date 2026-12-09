@@ -33,12 +33,14 @@ import {
   getSkipDuplicates,
   getSnippetName,
   getSyncEnabled,
+  getWifiOnlySync,
   setExcludeCredentials,
   setHistoryLimit,
   setSecretsLocalOnly,
   setSkipDuplicates,
   setSnippetName,
   setSyncEnabled,
+  setWifiOnlySync,
 } from '@/lib/db';
 import { useSession } from '@/lib/session';
 
@@ -88,6 +90,7 @@ export default function SettingsScreen() {
   const [note, setNote] = useState<string | null>(null);
   const [snippetName, setSnippetNameState] = useState('');
   const [syncEnabled, setSyncEnabledState] = useState(true);
+  const [wifiOnly, setWifiOnlyState] = useState(false);
   const [skipDuplicates, setSkipDuplicatesState] = useState(true);
   const [secretsLocalOnly, setSecretsLocalOnlyState] = useState(true);
   const [excludeCredentials, setExcludeCredentialsState] = useState(false);
@@ -106,23 +109,26 @@ export default function SettingsScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [count, rev, pending, name, sync, skip, secrets, exclude, limit] = await Promise.all([
-        countClips(),
-        getLastRev(),
-        countPendingPush(),
-        getSnippetName(),
-        getSyncEnabled(),
-        getSkipDuplicates(),
-        getSecretsLocalOnly(),
-        getExcludeCredentials(),
-        getHistoryLimit(),
-      ]);
+      const [count, rev, pending, name, sync, wifi, skip, secrets, exclude, limit] =
+        await Promise.all([
+          countClips(),
+          getLastRev(),
+          countPendingPush(),
+          getSnippetName(),
+          getSyncEnabled(),
+          getWifiOnlySync(),
+          getSkipDuplicates(),
+          getSecretsLocalOnly(),
+          getExcludeCredentials(),
+          getHistoryLimit(),
+        ]);
       if (cancelled) return;
       setClipCount(count);
       setLastRev(rev);
       setPendingCount(pending);
       setSnippetNameState(name);
       setSyncEnabledState(sync);
+      setWifiOnlyState(wifi);
       setSkipDuplicatesState(skip);
       setSecretsLocalOnlyState(secrets);
       setExcludeCredentialsState(exclude);
@@ -148,7 +154,8 @@ export default function SettingsScreen() {
     setSyncing(true);
     setNote(null);
     try {
-      const push = await pushPending(tokens);
+      // An explicit tap overrides the Wi-Fi-only gate.
+      const push = await pushPending(tokens, { force: true });
       const changed = await pullAll(tokens);
       await reloadStats();
       const parts: string[] = [];
@@ -411,6 +418,16 @@ export default function SettingsScreen() {
                   </ThemedText>
                 )}
               </Pressable>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <ToggleRow
+                title="Sync on Wi-Fi only"
+                sub="Image uploads wait for Wi-Fi; text syncs on any connection. Tapping Sync now always syncs"
+                value={wifiOnly}
+                onValueChange={(value) => {
+                  setWifiOnlyState(value);
+                  void setWifiOnlySync(value);
+                }}
+              />
               {note ? (
                 <>
                   <View style={[styles.divider, { backgroundColor: theme.border }]} />
@@ -448,6 +465,24 @@ export default function SettingsScreen() {
                   void setSkipDuplicates(value);
                 }}
               />
+              {Platform.OS === 'android' ? (
+                <>
+                  <View style={[styles.divider, { backgroundColor: theme.border }]} />
+                  <View style={styles.cardRow}>
+                    <View style={styles.cardText}>
+                      <ThemedText style={styles.rowTitle}>Quick Settings tile</ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        A “Save to ClipKeep” tile for your Quick Settings panel — tap it and
+                        ClipKeep opens and saves the current clipboard. Add it from the
+                        edit (pencil) view of the panel
+                      </ThemedText>
+                    </View>
+                    <ThemedText type="smallBold" themeColor="textSecondary">
+                      Android
+                    </ThemedText>
+                  </View>
+                </>
+              ) : null}
             </ThemedView>
           </View>
 

@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useShareIntent } from 'expo-share-intent';
 
@@ -33,6 +33,7 @@ import {
   enforceHistoryLimit,
   getHistoryLimit,
   getSyncEnabled,
+  getWifiOnlySync,
   listBoards,
   listClips,
   listExtraBoards,
@@ -41,6 +42,7 @@ import {
   type BoardCount,
 } from '@/lib/db';
 import { relativeTime } from '@/lib/format';
+import { subscribeConnectionChanges } from '@/lib/network';
 import { useSession } from '@/lib/session';
 import type { StoredClip } from '@/lib/types';
 
@@ -238,6 +240,43 @@ export default function GalleryScreen() {
     }
     setCapturing(false);
   }, [reload, doSync]);
+
+  // The Quick Settings tile lands here as clipkeep://capture
+  // (mapped in +native-intent): the tile tap opens the app and
+  // the app — now focused, so the clipboard is readable — saves
+  // the current clipboard, exactly like tapping Save. The ref
+  // keeps a remount with the same param from capturing twice.
+  const searchParams = useLocalSearchParams<{ capture?: string }>();
+  const tileCaptureHandled = useRef(false);
+  useEffect(() => {
+    if (searchParams.capture !== '1' || tileCaptureHandled.current) return;
+    tileCaptureHandled.current = true;
+    router.setParams({ capture: '' });
+    void capture();
+  }, [searchParams.capture, capture]);
+
+  // Wi-Fi-only resume: when the connection becomes Wi-Fi and
+  // image uploads are waiting on the gate, run a sync pass so
+  // the deferred clips go up without the user doing anything.
+  const pendingRef = useRef(0);
+  useEffect(() => {
+    pendingRef.current = pendingCount;
+  }, [pendingCount]);
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    (async () => {
+      if (!(await getWifiOnlySync())) return;
+      if (cancelled) return;
+      unsubscribe = subscribeConnectionChanges((kind) => {
+        if (kind === 'wifi' && pendingRef.current > 0) void doSync();
+      });
+    })();
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [doSync]);
 
   // Share-sheet arrivals (Android intent; a dev-build feature —
   // Expo Go has no share target). Saved through the capture path.

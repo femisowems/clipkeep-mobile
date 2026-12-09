@@ -3,10 +3,12 @@ import {
   applyPullPage,
   getLastRev,
   getSyncEnabled,
+  getWifiOnlySync,
   listPendingPush,
   markPushed,
   markPushRejected,
 } from './db';
+import { currentConnection } from './network';
 import type { ClipRecord, PullPage, StoredClip } from './types';
 
 /**
@@ -181,16 +183,28 @@ async function ensureImageUploaded(clip: StoredClip, tokens: TokenProvider): Pro
 export interface PushSummary {
   pushed: number;
   failed: number;
+  /** Image clips held back by the Wi-Fi-only gate: not failed,
+   *  still dirty, pushed by a later pass on Wi-Fi. */
+  deferred: number;
+}
+
+export interface PushOptions {
+  /** An explicit Sync now tap: overrides the Wi-Fi-only gate
+   *  (the user is standing there asking for the bytes to move). */
+  force?: boolean;
 }
 
 /** Push every locally-created clip the server hasn't accepted:
  *  image bytes first (presigned), then the records in one batch.
  *  Per-item outcomes are applied back to the store — an LWW loss
  *  adopts the server's version; a rejected record stops retrying. */
-export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
+export async function pushPending(
+  tokens: TokenProvider,
+  options?: PushOptions,
+): Promise<PushSummary> {
   // The Sync master toggle gates the whole pass: with sync off,
   // local changes keep queueing (dirty=1) and nothing is sent.
-  if (!(await getSyncEnabled())) return { pushed: 0, failed: 0 };
+  if (!(await getSyncEnabled())) return { pushed: 0, failed: 0, deferred: 0 };
   // Repair pre-fix image digests first — a migrated clip must
   // be picked up by this same pass. Fail-soft: migration must
   // never block the push itself.
@@ -201,14 +215,28 @@ export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
     // The un-migrated clips fail this pass as before.
   }
   const pending = await listPendingPush();
-  if (pending.length === 0) return { pushed: 0, failed: 0 };
+  if (pending.length === 0) return { pushed: 0, failed: 0, deferred: 0 };
+
+  // The Wi-Fi-only gate (Settings → Sync), scoped the way the
+  // mockup words it — "wait for Wi-Fi before uploading images":
+  // on a positively-cellular connection, image clips defer
+  // (record and bytes wait together, still dirty, NOT counted
+  // as failures) while text and tombstones push as usual. An
+  // unreadable connection never gates.
+  const deferImages =
+    !options?.force && (await getWifiOnlySync()) && (await currentConnection()) === 'cellular';
 
   const uploadable: StoredClip[] = [];
   let failed = 0;
+  let deferred = 0;
   for (const clip of pending) {
     if (clip.deleted) {
       // A tombstone carries no bytes — never upload on its behalf.
       uploadable.push(clip);
+      continue;
+    }
+    if (deferImages && clip.image) {
+      deferred += 1;
       continue;
     }
     try {
@@ -218,7 +246,7 @@ export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
       failed += 1;
     }
   }
-  if (uploadable.length === 0) return { pushed: 0, failed };
+  if (uploadable.length === 0) return { pushed: 0, failed, deferred };
 
   const records: ClipRecord[] = uploadable.map(({ rev: _rev, serverUpdatedAt: _srv, ...rest }) => rest);
   const res = await authedFetch(
@@ -249,7 +277,7 @@ export async function pushPending(tokens: TokenProvider): Promise<PushSummary> {
       failed += 1;
     }
   }
-  return { pushed, failed };
+  return { pushed, failed, deferred };
 }
 
 // MARK: - Account
