@@ -270,7 +270,7 @@ export default function SettingsScreen() {
               <LinkRow label="ClipKeep on GitHub" url="https://github.com/femisowems/clipkeep-mobile" />
               <LinkRow
                 label="Privacy policy"
-                url="https://femisowems.github.io/clipkeep/privacy.html"
+                url="https://clipkeep.starterdev.com/privacy"
                 last
               />
             </ThemedView>
