@@ -56,8 +56,17 @@ interface VaultApi {
   status: VaultStatus;
   /** Seconds until the inactivity relock (0 when not unlocked). */
   secondsLeft: number;
-  /** Whether a biometric prompt can be offered right now. */
+  /** Whether a biometric prompt can be offered right now:
+   *  hardware enrolled AND a derived key stored on this
+   *  device. Hardware alone is not enough — before the PIN
+   *  is set up there is no key for biometrics to unlock
+   *  (Dec 10, 2026: the button showed, and failed, on
+   *  vaults with no local key). */
   biometricsReady: boolean;
+  /** Whether the device offers biometrics at all, key or
+   *  not — lets the setup screen explain that biometrics
+   *  unlock after the one-time PIN setup. */
+  biometricsAvailable: boolean;
   unlockWithBiometrics: () => Promise<boolean>;
   /** Derive + verify a passphrase. `verifyAgainstEnvelope` is
    *  the fallback for a device whose vault arrived by sync
@@ -90,6 +99,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<VaultStatus>('loading');
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [biometricsReady, setBiometricsReady] = useState(false);
+  const [biometricsAvailable, setBiometricsAvailable] = useState(false);
   const deadlineRef = useRef(0);
 
   const lock = useCallback(() => {
@@ -104,6 +114,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     setStatus('unlocked');
   }, []);
 
+  const refreshBiometrics = useCallback(async () => {
+    const hardware = await biometricAvailable();
+    setBiometricsAvailable(hardware);
+    setBiometricsReady(hardware && (await getStoredVaultKey()) !== null);
+  }, []);
+
   // Initial state: configured iff vault parameters exist.
   useEffect(() => {
     let cancelled = false;
@@ -111,12 +127,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const params = await getVaultParams();
       if (cancelled) return;
       setStatus(params ? 'locked' : 'unconfigured');
-      setBiometricsReady(await biometricAvailable());
+      await refreshBiometrics();
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshBiometrics]);
 
   // Relock on backgrounding — both rooms, every device. On
   // foregrounding, re-read the parameters: a pull may have
@@ -190,9 +206,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         await cacheVaultKey(key);
       }
       beginSession();
+      void refreshBiometrics();
       return true;
     },
-    [beginSession],
+    [beginSession, refreshBiometrics],
   );
 
   const setupPassphrase = useCallback(
@@ -201,8 +218,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const key = await deriveVaultKey(passphrase, salt, VAULT_KDF_ITERATIONS);
       await storeVaultKey(key, salt, VAULT_KDF_ITERATIONS);
       beginSession();
+      void refreshBiometrics();
     },
-    [beginSession],
+    [beginSession, refreshBiometrics],
   );
 
   const changePassphrase = useCallback(
@@ -226,9 +244,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // by the caller before rotation.
       await markAllRoomRowsDirty();
       beginSession();
+      void refreshBiometrics();
       return true;
     },
-    [beginSession],
+    [beginSession, refreshBiometrics],
   );
 
   const adoptFromEnvelope = useCallback(
@@ -244,6 +263,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       status,
       secondsLeft,
       biometricsReady,
+      biometricsAvailable,
       unlockWithBiometrics,
       unlockWithPassphrase,
       setupPassphrase,
@@ -256,6 +276,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       status,
       secondsLeft,
       biometricsReady,
+      biometricsAvailable,
+      biometricsAvailable,
       unlockWithBiometrics,
       unlockWithPassphrase,
       setupPassphrase,

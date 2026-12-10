@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PassphraseInput } from '@/components/passphrase-input';
+import { isValidPin, PassphraseInput, PIN_MIN_LENGTH } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Fonts, Spacing, TypeScale } from '@/constants/theme';
@@ -150,8 +150,8 @@ export default function SettingsScreen() {
   };
 
   const applyPassphraseChange = async () => {
-    if (!newPass) {
-      setVaultNote('Enter a new passphrase.');
+    if (!isValidPin(newPass)) {
+      setVaultNote(`Choose a new PIN of at least ${PIN_MIN_LENGTH} numbers.`);
       return;
     }
     // Rotation destroys the old key, so anything still sealed
@@ -173,7 +173,7 @@ export default function SettingsScreen() {
       });
       if (opened.failed > 0) {
         setVaultNote(
-          'Some protected clips couldn’t be opened with the current key, so the passphrase wasn’t changed — unlock the rooms once, then try again.',
+          'Some protected clips couldn’t be opened with the current key, so the PIN wasn’t changed — unlock the rooms once, then try again.',
         );
         return;
       }
@@ -184,11 +184,11 @@ export default function SettingsScreen() {
       setNewPass('');
       setChangingPass(false);
       setVaultNote(
-        'Passphrase changed. Your protected clips re-seal under the new key as they sync — use the new passphrase on your other devices.',
+        'PIN changed. Your protected clips re-seal under the new key as they sync — use the new PIN on your other devices.',
       );
       void syncNow();
     } else {
-      setVaultNote('The current passphrase didn’t check out — nothing was changed.');
+      setVaultNote('The current PIN/passphrase didn’t check out — nothing was changed.');
     }
   };
 
@@ -544,7 +544,7 @@ export default function SettingsScreen() {
                 <ThemedText style={styles.rowTitle}>Protected rooms vault</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
                   {vault.status === 'unconfigured'
-                    ? 'Not set up yet — open the Sensitive room or Private vault from the Gallery’s Protected band to create your vault passphrase. Detected secrets are kept in the Sensitive room either way; they sync encrypted once the vault exists.'
+                    ? 'Not set up yet — open the Sensitive room or Private vault from the Gallery to create your vault PIN. That one-time PIN setup creates the encryption key; biometrics unlock the rooms after it. Detected secrets are kept in the Sensitive room either way; they sync encrypted once the vault exists.'
                     : vault.status === 'unlocked'
                       ? 'Unlocked right now. Sensitive and Private clips sync encrypted under your vault key — the cloud only ever holds ciphertext.'
                       : 'Locked. Sensitive and Private clips sync encrypted under your vault key — the cloud only ever holds ciphertext.'}
@@ -557,14 +557,15 @@ export default function SettingsScreen() {
                       <PassphraseInput
                         value={currentPass}
                         onChangeText={setCurrentPass}
-                        placeholder="Current passphrase"
+                        placeholder="Current PIN or passphrase"
                         style={styles.vaultInput}
                         inputStyle={styles.vaultInputText}
                       />
                       <PassphraseInput
                         value={newPass}
                         onChangeText={setNewPass}
-                        placeholder="New passphrase"
+                        placeholder={`New PIN (at least ${PIN_MIN_LENGTH} numbers)`}
+                        pin
                         style={styles.vaultInput}
                         inputStyle={styles.vaultInputText}
                         returnKeyType="done"
@@ -572,7 +573,7 @@ export default function SettingsScreen() {
                       />
                       <View style={styles.vaultFormRow}>
                         <Pressable onPress={() => void applyPassphraseChange()} hitSlop={8}>
-                          <ThemedText type="linkPrimary">Change passphrase</ThemedText>
+                          <ThemedText type="linkPrimary">Change PIN</ThemedText>
                         </Pressable>
                         <Pressable
                           onPress={() => {
@@ -589,7 +590,7 @@ export default function SettingsScreen() {
                     </View>
                   ) : (
                     <Pressable onPress={() => setChangingPass(true)} hitSlop={8}>
-                      <ThemedText type="linkPrimary">Change vault passphrase</ThemedText>
+                      <ThemedText type="linkPrimary">Change vault PIN</ThemedText>
                     </Pressable>
                   )}
                   {vaultNote ? (
