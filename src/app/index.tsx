@@ -124,11 +124,19 @@ export default function GalleryScreen() {
   const [protectedOpen, setProtectedOpen] = useState(false);
   const [protectedRoom, setProtectedRoom] = useState<ClipRoom>('sensitive');
   const [protectedDrawerMounted, setProtectedDrawerMounted] = useState(false);
-  // Bumped on every drawer open and used as the room's key:
-  // each open mounts a fresh room/gate, so a typed (or
-  // eye-revealed) passphrase can never survive a close/reopen
-  // cycle — including a reopen that interrupts the close
-  // animation before the drawer unmounts (Dec 10, 2026).
+  // Bumped on every drawer open, close, and mount, and used
+  // as the room's key: each transition mounts a fresh
+  // room/gate, so a typed (or eye-revealed) PIN can never
+  // survive a lock/reopen cycle. Open-only bumping was not
+  // enough (Dec 10, 2026 — Femi: PIN still there after lock
+  // & reopen): an edge-tab pull mounts the drawer children
+  // on gesture grant, before the release threshold calls
+  // onOpen, and a pull that interrupts the close spring
+  // stops it before its unmount callback fires — so the
+  // pre-close gate instance, PIN and all, slid back in
+  // under the same key. Bumping on close clears the gate
+  // the moment the drawer locks shut; bumping on mount
+  // covers the pull-grant path.
   const [protectedOpenCount, setProtectedOpenCount] = useState(0);
   const [protectedDrawerProgress] = useState(() => new Animated.Value(0));
   const [showProtectedDrawerHint, setShowProtectedDrawerHint] = useState(false);
@@ -154,7 +162,20 @@ export default function GalleryScreen() {
     },
     [showProtectedDrawerHint],
   );
-  const closeProtected = useCallback(() => setProtectedOpen(false), []);
+  const closeProtected = useCallback(() => {
+    // Fresh gate at close, not just at next open: the typed
+    // PIN dies the moment the drawer locks shut, even if
+    // the children stay mounted behind it.
+    setProtectedOpenCount((count) => count + 1);
+    setProtectedOpen(false);
+  }, []);
+  const handleProtectedMountedChange = useCallback((mounted: boolean) => {
+    // An edge-tab pull mounts the children on gesture grant,
+    // before onOpen fires — that mount must also be a fresh
+    // gate, never the instance from before the last close.
+    if (mounted) setProtectedOpenCount((count) => count + 1);
+    setProtectedDrawerMounted(mounted);
+  }, []);
   // Protected rooms (Dec 10, 2026): the band's counts and the
   // rooms' clip lists. Room clips are loaded separately from
   // the open library — listClips never returns them.
@@ -1013,7 +1034,7 @@ export default function GalleryScreen() {
         privateCount={privateCount}
         showHint={showProtectedDrawerHint}
         backEnabled={!selected && !actionsClip}
-        onMountedChange={setProtectedDrawerMounted}>
+        onMountedChange={handleProtectedMountedChange}>
         {protectedRoom === 'sensitive' ? (
           <SensitiveRoom
             key={`sensitive-${protectedOpenCount}`}
