@@ -1049,7 +1049,7 @@ function SwipeSaveButton({
   onSave: () => void;
 }) {
   const theme = useTheme();
-  const translateX = useRef(new Animated.Value(0)).current;
+  const [translateX] = useState(() => new Animated.Value(0));
   const [willToggle, setWillToggle] = useState(false);
   const willToggleRef = useRef(false);
   // A drag must never double-fire as the tap that follows it.
@@ -1059,7 +1059,7 @@ function SwipeSaveButton({
     latest.current = { armed, capturing, onArm, onDisarm };
   }, [armed, capturing, onArm, onDisarm]);
 
-  const panResponder = useRef(
+  const [panResponder] = useState(() =>
     PanResponder.create({
       onMoveShouldSetPanResponder: (_event, gesture) =>
         !latest.current.capturing &&
@@ -1116,7 +1116,7 @@ function SwipeSaveButton({
         }).start();
       },
     }),
-  ).current;
+  );
 
   const handlePress = () => {
     if (Date.now() < suppressTapUntil.current) return;
