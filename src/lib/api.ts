@@ -11,10 +11,13 @@ import {
   markPushRejected,
 } from './db';
 import { currentConnection } from './network';
+import { bytesToBase64 } from './protected-crypto';
 import {
   adoptVaultParamsFromStore,
+  PRIVATE_MEDIA_BLOB_EXT,
   sealPendingRow,
   type BlobTransfer,
+  type SyncProgressHandler,
 } from './protected-sync';
 import type { ClipRecord, PullPage, StoredClip } from './types';
 import { getStoredVaultKey, getVaultParams } from './vault-store';
@@ -136,6 +139,8 @@ interface PushResultItem {
 }
 
 const MIME_BY_EXT: Record<string, string> = {
+  // Private-media sealed blobs: opaque ciphertext, by design.
+  bin: 'application/octet-stream',
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -150,22 +155,42 @@ interface PresignUpload {
   uploadUrl?: string;
 }
 
+/** A presign rejection carrying its HTTP status, so callers
+ *  can tell "the route cannot take this yet" (400 on an
+ *  ext it doesn't speak) from a transient failure. */
+export class PresignError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`Presign failed (${status}).`);
+    this.status = status;
+  }
+}
+
 async function presignUpload(
   sha256: string,
   ext: string,
   tokens: TokenProvider,
+  size?: number,
 ): Promise<PresignUpload> {
   const res = await authedFetch(
     '/uploads/presign',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sha256, ext, action: 'upload' }),
+      // `size` lets the route sign the exact ciphertext
+      // length into the PUT (media blobs); image presigns
+      // omit it and keep their original shape.
+      body: JSON.stringify({
+        sha256,
+        ext,
+        action: 'upload',
+        ...(size !== undefined ? { size } : {}),
+      }),
     },
     tokens,
   );
   if (!res.ok) {
-    throw new Error(`Presign failed (${res.status}).`);
+    throw new PresignError(res.status);
   }
   return (await res.json()) as PresignUpload;
 }
@@ -211,6 +236,9 @@ export interface PushOptions {
   /** An explicit Sync now tap: overrides the Wi-Fi-only gate
    *  (the user is standing there asking for the bytes to move). */
   force?: boolean;
+  /** Byte progress for large Private-media sealing/uploads,
+   *  so a 200 MB sync reads as progress, not a hang. */
+  onProgress?: SyncProgressHandler;
 }
 
 /** Push every locally-created clip the server hasn't accepted:
@@ -235,13 +263,15 @@ export async function pushPending(
   }
   const pending = await listPendingPush();
 
-  // The Wi-Fi-only gate (Settings → Sync), scoped the way the
-  // mockup words it — "wait for Wi-Fi before uploading images":
-  // on a positively-cellular connection, image clips defer
-  // (record and bytes wait together, still dirty, NOT counted
-  // as failures) while text and tombstones push as usual. An
-  // unreadable connection never gates.
-  const deferImages =
+  // The Wi-Fi-only gate (Settings → Sync): on a positively-
+  // cellular connection, byte-carrying clips defer (record
+  // and bytes wait together, still dirty, NOT counted as
+  // failures) while text and tombstones push as usual. That
+  // covers open images here and, in the Protected pass,
+  // protected images plus Private videos/documents — the
+  // large uploads the setting exists for. An unreadable
+  // connection never gates.
+  const deferMedia =
     !options?.force && (await getWifiOnlySync()) && (await currentConnection()) === 'cellular';
 
   const uploadable: StoredClip[] = [];
@@ -253,7 +283,7 @@ export async function pushPending(
       uploadable.push(clip);
       continue;
     }
-    if (deferImages && clip.image) {
+    if (deferMedia && clip.image) {
       deferred += 1;
       continue;
     }
@@ -300,7 +330,7 @@ export async function pushPending(
   // all. Without a vault key on this device they defer (still
   // dirty, not failures) — the plaintext path above never sees
   // them, and there is no plaintext fallback.
-  const prot = await pushProtected(tokens, options, deferImages);
+  const prot = await pushProtected(tokens, options, deferMedia);
   return {
     pushed: pushed + prot.pushed,
     failed: failed + prot.failed,
@@ -311,8 +341,13 @@ export async function pushPending(
 /** The blob transfer the protected pass seals through: the
  *  same presign route ordinary images use, addressed by the
  *  CIPHERTEXT digest — the route and the bucket only ever see
- *  ciphertext for a protected clip. */
-function protectedBlobTransfer(tokens: TokenProvider): BlobTransfer {
+ *  ciphertext for a protected clip. Media blobs (ext 'bin')
+ *  presign with their exact size and PUT with the S3
+ *  checksum header (base64 of the raw ciphertext digest),
+ *  streamed from the sealed temp file by the native upload
+ *  task — the bytes never enter the JS heap. */
+export function protectedBlobTransfer(tokens: TokenProvider): BlobTransfer {
+  let mediaSupport: Promise<boolean> | null = null;
   return {
     async upload(sha256Hex, ext, bytes) {
       const presign = await presignUpload(sha256Hex, ext, tokens);
@@ -335,6 +370,65 @@ function protectedBlobTransfer(tokens: TokenProvider): BlobTransfer {
       if (!res.ok) return null;
       return new Uint8Array(await res.arrayBuffer());
     },
+    mediaBlobSupported() {
+      mediaSupport ??= (async () => {
+      // Capability probe, not a transfer: a download presign
+      // for the all-zero digest under ext 'bin'. The route
+      // answers exists:false once it speaks 'bin', and 400s
+      // the ext while it is still image-only — in which case
+      // media rows defer and nothing else is affected. Any
+      // other failure (offline, auth) also defers: sealing
+      // 200 MB to discover a dead connection helps nobody.
+      try {
+        await presignDownload('0'.repeat(64), PRIVATE_MEDIA_BLOB_EXT, tokens);
+        return true;
+      } catch {
+        return false;
+      }
+      })();
+      return mediaSupport;
+    },
+    async blobExists(sha256Hex, ext) {
+      const presign = await presignDownload(sha256Hex, ext, tokens);
+      return presign.exists;
+    },
+    async uploadFile(sha256Hex, ext, file, size, onProgress) {
+      const presign = await presignUpload(sha256Hex, ext, tokens, size);
+      if (presign.exists || !presign.uploadUrl) return;
+      // Hex digest -> raw bytes -> base64, the spelling
+      // S3's x-amz-checksum-sha256 header carries.
+      const digestBytes = new Uint8Array(sha256Hex.length / 2);
+      for (let i = 0; i < digestBytes.length; i += 1) {
+        digestBytes[i] = Number.parseInt(sha256Hex.slice(i * 2, i * 2 + 2), 16);
+      }
+      const checksum = bytesToBase64(digestBytes);
+      const result = await file.upload(presign.uploadUrl, {
+        httpMethod: 'PUT',
+        headers: {
+          'Content-Type': MIME_BY_EXT[ext] ?? 'application/octet-stream',
+          'x-amz-checksum-sha256': checksum,
+        },
+        onProgress: onProgress
+          ? ({ bytesSent, totalBytes }) => onProgress(bytesSent, totalBytes)
+          : undefined,
+      });
+      if (result.status < 200 || result.status >= 300) {
+        throw new Error(`Protected media upload failed (${result.status}).`);
+      }
+    },
+    async downloadFile(sha256Hex, ext, dest, onProgress) {
+      const presign = await presignDownload(sha256Hex, ext, tokens);
+      if (!presign.exists || !presign.downloadUrl) return false;
+      const { File } = await import('expo-file-system');
+      await File.downloadFileAsync(presign.downloadUrl, dest, {
+        idempotent: true,
+        onProgress: onProgress
+          ? ({ bytesWritten, totalBytes }) =>
+              onProgress(bytesWritten, totalBytes > 0 ? totalBytes : bytesWritten)
+          : undefined,
+      });
+      return true;
+    },
   };
 }
 
@@ -345,7 +439,7 @@ function protectedBlobTransfer(tokens: TokenProvider): BlobTransfer {
 async function pushProtected(
   tokens: TokenProvider,
   options: PushOptions | undefined,
-  deferImages: boolean,
+  deferMedia: boolean,
 ): Promise<PushSummary> {
   const rows = await listPendingProtectedPush();
   if (rows.length === 0) return { pushed: 0, failed: 0, deferred: 0 };
@@ -356,14 +450,24 @@ async function pushProtected(
   let failed = 0;
   let deferred = 0;
   for (const { clip, room } of rows) {
-    if (deferImages && !clip.deleted && clip.kind === 'image') {
+    if (
+      deferMedia &&
+      room !== null &&
+      !clip.deleted &&
+      (clip.kind === 'image' || clip.kind === 'video' || clip.kind === 'document')
+    ) {
       deferred += 1;
       continue;
     }
     try {
-      const outcome = await sealPendingRow(clip, room, key, params, transfer);
+      const outcome = await sealPendingRow(clip, room, key, params, transfer, options?.onProgress);
       if (outcome.kind === 'defer') {
         deferred += 1;
+      } else if (outcome.kind === 'tooLarge') {
+        // Over the named 200 MB Private-media sync limit:
+        // a counted failure the UI copy explains, never a
+        // silent cap. The clip itself is untouched.
+        failed += 1;
       } else {
         const { rev: _rev, serverUpdatedAt: _srv, ...rest } = outcome.record;
         records.push(rest);

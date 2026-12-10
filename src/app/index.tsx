@@ -35,7 +35,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BoardCoverColors, CardActiveRing, CardColors, FontFamilies, Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { presignDownload, pullAll, pushPending } from '@/lib/api';
+import { protectedBlobTransfer, pullAll, pushPending } from '@/lib/api';
 import { setScreenCaptureBlocked } from '@/lib/biometrics';
 import {
   captureSharedDocument,
@@ -391,32 +391,67 @@ export default function GalleryScreen() {
     }
   }
 
+  // Large Private-media transfers report byte progress into
+  // the capture-bar note (throttled to whole percents), so a
+  // 200 MB seal/upload/download reads as progress, not a hang.
+  const progressNoteRef = useRef('');
+  const reportSyncProgress = useCallback(
+    (progress: {
+      phase: string;
+      name?: string;
+      bytesDone: number;
+      bytesTotal: number;
+    }) => {
+      if (progress.bytesTotal <= 0) return;
+      const percent = Math.min(
+        100,
+        Math.floor((progress.bytesDone / progress.bytesTotal) * 100),
+      );
+      const verb =
+        progress.phase === 'sealing'
+          ? 'Encrypting'
+          : progress.phase === 'uploading'
+            ? 'Uploading encrypted'
+            : progress.phase === 'downloading'
+              ? 'Downloading encrypted'
+              : 'Opening';
+      const text = `${verb} ${progress.name ?? 'Private clip'} — ${percent}%`;
+      if (text !== progressNoteRef.current) {
+        progressNoteRef.current = text;
+        setNote(text);
+      }
+    },
+    [setNote],
+  );
+
   /** Vault unlocked: open any sealed room rows with the key
-   *  (fetching sealed image bytes by their ciphertext address)
-   *  and reload, so the room the user just entered renders its
-   *  contents. Failures stay sealed and masked — never open. */
+   *  (fetching sealed bytes by their ciphertext address —
+   *  Private videos/documents stream down and open chunk by
+   *  chunk) and reload, so the room the user just entered
+   *  renders its contents. Failures stay sealed and masked —
+   *  never open; media held by the Wi-Fi-only gate on
+   *  cellular stays sealed until Wi-Fi, and says so. */
   const handleUnlocked = useCallback(async () => {
     try {
       const key = await getStoredVaultKey();
       if (key) {
-        await materializeProtectedClips(key, {
-          upload: async () => {
-            // Materialization never uploads.
-          },
-          download: async (sha256Hex, ext) => {
-            const presign = await presignDownload(sha256Hex, ext, tokens);
-            if (!presign.exists || !presign.downloadUrl) return null;
-            const res = await fetch(presign.downloadUrl);
-            return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-          },
+        const opened = await materializeProtectedClips(key, protectedBlobTransfer(tokens), {
+          onProgress: reportSyncProgress,
         });
+        if (opened.deferred > 0) {
+          setNote(
+            'Some Private videos/documents are waiting for Wi-Fi to download — unlock again on Wi-Fi to open them.',
+          );
+        } else if (opened.failed > 0) {
+          setNote('Some protected clips couldn’t be opened yet — they stay sealed.');
+        }
       }
     } catch {
       // A failed materialization leaves rows sealed; the room
       // still opens and shows them masked.
     }
     await reload();
-  }, [tokens, reload]);
+  }, [tokens, reload, reportSyncProgress, setNote]);
 
   /** Open the detail / actions surfaces with the clip's room
    *  resolved (the room is a store column, not a field). */
@@ -458,20 +493,20 @@ export default function GalleryScreen() {
    *  throw), so a "synced ✓" note never overclaims. */
   const doSync = useCallback(async (): Promise<boolean> => {
     try {
-      const summary = await pushPending(tokens);
+      const summary = await pushPending(tokens, { onProgress: reportSyncProgress });
       await pullAll(tokens);
       // Retention runs after the pull, when the count sees
       // the full library; tombstones it creates push in the
       // same pass. (With sync off both sync calls no-op and
       // the trim still applies locally.)
       const trimmed = await enforceHistoryLimit(await getHistoryLimit());
-      if (trimmed > 0) await pushPending(tokens);
+      if (trimmed > 0) await pushPending(tokens, { onProgress: reportSyncProgress });
       await reload();
       return summary.failed === 0;
     } catch {
       return false;
     }
-  }, [tokens, reload]);
+  }, [tokens, reload, reportSyncProgress]);
 
   const sync = useCallback(async () => {
     setSyncing(true);
@@ -730,24 +765,25 @@ export default function GalleryScreen() {
         if (savedCount > 0) {
           const ok = await doSync();
           if (savedImages === 0 && savedVideos + savedDocuments > 0) {
-            // Videos and documents never sync — the note says
-            // so plainly instead of borrowing the synced
-            // wording.
+            // Open-grid videos/documents are phone-only —
+            // the note says so plainly (they sync encrypted
+            // from the Private vault) instead of borrowing
+            // the synced wording.
             if (savedVideos > 0 && savedDocuments > 0) {
               setNote(
-                `${savedVideos + savedDocuments} shared files saved on this phone — videos and documents don't sync.`,
+                `${savedVideos + savedDocuments} shared files saved on this phone — they sync only from the Private vault.`,
               );
             } else if (savedVideos > 0) {
               setNote(
                 savedVideos > 1
-                  ? `${savedVideos} shared videos saved on this phone — videos don't sync.`
-                  : "Shared video saved on this phone — videos don't sync.",
+                  ? `${savedVideos} shared videos saved on this phone — videos sync only from the Private vault.`
+                  : "Shared video saved on this phone — videos sync only from the Private vault.",
               );
             } else {
               setNote(
                 savedDocuments > 1
-                  ? `${savedDocuments} shared documents saved on this phone — documents don't sync.`
-                  : "Shared document saved on this phone — documents don't sync.",
+                  ? `${savedDocuments} shared documents saved on this phone — documents sync only from the Private vault.`
+                  : "Shared document saved on this phone — documents sync only from the Private vault.",
               );
             }
           } else if (savedCount > 1) {

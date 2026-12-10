@@ -51,20 +51,13 @@ Notes:
   ciphertext for a protected record. (Clips the Mac flags as secrets under
   its own detector keep their local-only behaviour — that flag predates
   the rooms and is a separate, Mac-local matter.)
-- **Videos never sync (mobile, v1).** A shared video is stored on the
-  phone in a local-only payload shape (`kind: "video"` in the phone's
-  store only — see `VideoClip` in `src/lib/types.ts`). It is not a
-  record in this contract: the kind does not exist on the wire, the
-  push queries exclude it by kind, and the bytes never leave the
-  device. This is a local-store matter, not a contract change — the
-  five wire kinds above are untouched.
-- **Documents never sync (mobile, v1).** A shared document (the
-  curated PDF / Office / text set registered in `app.json`) is
-  stored the same way (`kind: "document"` in the phone's store
-  only — see `DocumentClip` in `src/lib/types.ts`), deliberately
-  distinct from the wire `file` kind, whose metadata syncs.
-  The push queries exclude it by kind on both the plaintext and
-  the encrypted room path, and the bytes never leave the device.
+- **Open-grid videos/documents never sync.** A shared video/document
+  in the open library is stored in a local-only payload shape
+  (`kind: "video"` / `"document"` in the phone's store only — see
+  `VideoClip` / `DocumentClip` in `src/lib/types.ts`); the plaintext
+  push query excludes those kinds outright. In the **Private room**
+  they sync encrypted (below) — the five wire kinds above are still
+  untouched.
 
 ## Protected records (Dec 10, 2026)
 
@@ -82,11 +75,12 @@ content-bearing is sealed inside the envelope.
   "iter": 210000,                       // PBKDF2-HMAC-SHA256 iterations
   "nonce": "…",                         // base64, 12 bytes — per record
   "ct": "…",                            // base64 — AES-256-GCM(key, nonce) over the content JSON, tag appended
-  "blob": {                             // optional — the clip's image bytes, sealed the same way
+  "blob": {                             // optional — the clip's bytes, sealed the same way
     "sha256": "…",                      // 64 lowercase hex — sha256 of the CIPHERTEXT; the S3 address (presign route)
-    "ext": "png",
+    "ext": "png",                       // image ext, or "bin" for Private video/document bytes
     "size": 12345,                      // ciphertext byte length
-    "nonce": "…"                        // base64, 12 bytes
+    "nonce": "…",                       // base64, 12 bytes (base nonce when chunked)
+    "chunkSize": 4194304                // optional — present only on chunked media blobs
   }
 }
 ```
@@ -97,9 +91,32 @@ content-bearing is sealed inside the envelope.
   passphrase derives the same key. The passphrase and key never leave a
   device; the backend stores ciphertext only.
 - The sealed content JSON is `{ text?, linkTitle?, ocrText?, image?,
-  file? }` — the record's content keys. `image.sha256` inside it is the
-  PLAINTEXT digest (the content identity local files are addressed by);
-  the envelope's `blob` block addresses the encrypted copy in S3.
+  file?, video?, document? }` — the record's content keys.
+  `image.sha256` inside it is the PLAINTEXT digest (the content
+  identity local files are addressed by); the envelope's `blob` block
+  addresses the encrypted copy in S3.
+- **Private video/document records** (Dec 10, 2026) travel as wire
+  kind `"file"` — the kind set is closed, and an unknown kind rejects
+  the whole push batch — with exactly one of `video` / `document` in
+  the sealed content carrying the true kind, display name, stored
+  file name (clip id + true extension), MIME type, plaintext size,
+  plaintext sha256, and (video) duration/dimensions when known. No
+  thumbnail rides in the content; clients generate posters from the
+  bytes. The blob is chunk-sealed: plaintext split into
+  `chunkSize`-byte pieces (4 MiB in production), chunk *i* sealed
+  AES-256-GCM under the blob base nonce with its last four bytes
+  XORed with the big-endian uint32 index, ciphertext object = the
+  concatenated chunk outputs (each +16-byte tag), addressed by the
+  sha256 of the whole ciphertext and presigned as ext `"bin"`
+  (`application/octet-stream`, exact `size` signed, S3
+  `x-amz-checksum-sha256` header = base64 of the raw ciphertext
+  digest). Plaintext cap 200 MB (209,715,200 bytes; sealed ≤
+  210,000,000). Download verifies the ciphertext sha256, every chunk
+  tag, and the plaintext sha256 before materializing. A protected
+  `"file"` record whose content carries `file` instead is the older
+  metadata-only file clip. Full spec for other clients:
+  `contract/schema.json` (`privateMedia`, incl. a chunked-blob test
+  vector) and the fixtures.
 - A protected TOMBSTONE carries no `protected` key and no content —
   a delete is content-free, as with ordinary records.
 - A client that cannot open an envelope (no key yet, older build) holds
@@ -127,10 +144,12 @@ Identity is always the token's `sub` — never a client-supplied user id.
 - `GET /sync/pull?sinceRev=N` — replies `{ records, latestRev, hasMore,
   nextSinceRev }`; page with `nextSinceRev` while `hasMore` is true.
   Tombstones (`deleted: true`) arrive as records.
-- `POST /uploads/presign` — body `{ "ext": "png" }` → a presigned PUT URL
-  for the image bytes and the content-addressed key to reference in the
-  record's `image.file`. The content type is derived server-side from the
-  extension.
+- `POST /uploads/presign` — body `{ "sha256", "ext", "action" }` → a
+  presigned PUT/GET URL for the content-addressed object. The content
+  type is derived server-side from the extension. Private-media blobs
+  use `ext: "bin"` with the exact ciphertext `size` in the body; until
+  the route speaks `bin`, clients defer media rows (a capability
+  probe) and protected image sync is unaffected.
 - `DELETE /account` — deletes the user's records, images, and account.
 
 ## Local storage (mobile)

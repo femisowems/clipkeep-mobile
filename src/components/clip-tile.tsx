@@ -155,9 +155,10 @@ export function ClipTile({
   fresh?: boolean;
   onFlashDone?: (id: string) => void;
   /** True when capture-time detection marked this clip
-   *  sensitive: it lives on this phone only and never syncs.
-   *  The flag is a store column, not a record field, so the
-   *  Gallery passes it in from the secret id set. */
+   *  sensitive: it lives in the Sensitive room and syncs
+   *  only encrypted. The flag is a store column, not a
+   *  record field, so the Gallery passes it in from the
+   *  secret id set. */
   secret?: boolean;
 }) {
   const theme = useTheme();
@@ -224,7 +225,25 @@ export function ClipTile({
           </Pressable>
         </View>
 
-        {clip.kind === 'image' ? (
+        {'protected' in clip && clip.protected ? (
+          // A sealed Protected row (pulled, not yet
+          // materialized — or its bytes are still arriving):
+          // masked placeholder, never content. Its wire kind
+          // may be 'file' for a Private video/document, so
+          // the label stays generic until the vault opens it.
+          <View style={styles.imageFrame}>
+            <View style={[styles.videoFallback, { backgroundColor: theme.border }]}>
+              <SymbolView
+                name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+                size={22}
+                tintColor={theme.textSecondary}
+              />
+              <ThemedText numberOfLines={1} style={[styles.videoName, { color: theme.textSecondary }]}>
+                Sealed clip
+              </ThemedText>
+            </View>
+          </View>
+        ) : clip.kind === 'image' ? (
           <View style={styles.imageFrame}>
             {imageUrl ? (
               <Image source={{ uri: imageUrl }} style={styles.image} contentFit="cover" />

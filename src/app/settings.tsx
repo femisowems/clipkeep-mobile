@@ -24,7 +24,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Fonts, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { presignDownload, pullAll, pushPending } from '@/lib/api';
+import { protectedBlobTransfer, pullAll, pushPending } from '@/lib/api';
 import {
   clearAllHistory,
   countClips,
@@ -188,18 +188,14 @@ export default function SettingsScreen() {
     // rotating anyway would orphan it.
     const heldKey = await getStoredVaultKey();
     if (heldKey) {
-      const opened = await materializeProtectedClips(heldKey, {
-        upload: async () => {
-          // Materialization never uploads.
-        },
-        download: async (sha256Hex, ext) => {
-          const presign = await presignDownload(sha256Hex, ext, tokens);
-          if (!presign.exists || !presign.downloadUrl) return null;
-          const res = await fetch(presign.downloadUrl);
-          return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-        },
+      // Rotation must open everything sealed under the old
+      // key, large Private media included — the download is
+      // forced past the Wi-Fi-only gate, as this is an
+      // explicit action the user is standing in front of.
+      const opened = await materializeProtectedClips(heldKey, protectedBlobTransfer(tokens), {
+        forceMediaDownload: true,
       });
-      if (opened.failed > 0) {
+      if (opened.failed > 0 || opened.deferred > 0) {
         setCurrentPass('');
         setNewPass('');
         setVaultNote(
@@ -214,7 +210,7 @@ export default function SettingsScreen() {
       setNewPass('');
       setChangingPass(false);
       setVaultNote(
-        'PIN changed. Your protected clips re-seal under the new key as they sync — use the new PIN on your other devices.',
+        'PIN changed. Your protected clips re-seal under the new key as they sync — large Private videos and documents re-upload, so that can take a while. Use the new PIN on your other devices.',
       );
       void syncNow();
     } else {
@@ -236,7 +232,20 @@ export default function SettingsScreen() {
     setNote(null);
     try {
       // An explicit tap overrides the Wi-Fi-only gate.
-      const push = await pushPending(tokens, { force: true });
+      const push = await pushPending(tokens, {
+        force: true,
+        onProgress: (progress) => {
+          if (progress.bytesTotal > 0) {
+            const percent = Math.min(
+              100,
+              Math.floor((progress.bytesDone / progress.bytesTotal) * 100),
+            );
+            setNote(
+              `${progress.phase === 'sealing' ? 'Encrypting' : 'Uploading encrypted'} ${progress.name ?? 'Private clip'} — ${percent}%`,
+            );
+          }
+        },
+      });
       const changed = await pullAll(tokens);
       await reloadStats();
       const parts: string[] = [];
@@ -502,7 +511,7 @@ export default function SettingsScreen() {
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <ToggleRow
                 title="Sync on Wi-Fi only"
-                sub="Image uploads wait for Wi-Fi; text syncs on any connection. Tapping Sync now always syncs"
+                sub="Image, video and document uploads wait for Wi-Fi; text syncs on any connection. Tapping Sync now always syncs"
                 value={wifiOnly}
                 onValueChange={(value) => {
                   setWifiOnlyState(value);

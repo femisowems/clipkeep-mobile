@@ -218,3 +218,82 @@ export function openBlob(key: Uint8Array, nonce: Uint8Array, ciphertext: Uint8Ar
 export function sha256Hex(bytes: Uint8Array): string {
   return bytesToHex(sha256(bytes));
 }
+
+// MARK: - Chunked blob sealing (Private video/document bytes)
+
+/**
+ * A Private video/document blob is sealed in chunks so a
+ * 200 MB file never sits in the JS heap whole (plaintext +
+ * ciphertext + an upload copy would OOM the app): the
+ * plaintext is split into BLOB_CHUNK_BYTES pieces, each
+ * sealed as its own AES-256-GCM output (chunk + 16-byte
+ * tag), and the ciphertext object is their concatenation,
+ * addressed by the sha256 of the whole ciphertext exactly
+ * like an image blob. Chunk i seals under the envelope's
+ * base nonce with its last four bytes XORed with the
+ * big-endian uint32 index — distinct nonces per chunk
+ * under one key, reproducible on every client (the Mac
+ * speaks the same derivation). Integrity is anchored
+ * twice: every chunk's GCM tag, plus the whole-object
+ * ciphertext sha256 in the envelope and the plaintext
+ * sha256 inside the sealed content, both verified while
+ * streaming on download. A reordered, truncated or swapped
+ * chunk fails at least one of those checks before anything
+ * materializes.
+ */
+export const BLOB_CHUNK_BYTES = 4 * 1024 * 1024;
+export const GCM_TAG_BYTES = 16;
+
+/** The nonce chunk `index` of a chunked blob seals under. */
+export function chunkNonce(baseNonce: Uint8Array, index: number): Uint8Array {
+  const nonce = new Uint8Array(baseNonce);
+  const view = new DataView(nonce.buffer, nonce.byteOffset, nonce.byteLength);
+  const tail = view.getUint32(nonce.byteLength - 4, false);
+  view.setUint32(nonce.byteLength - 4, (tail ^ index) >>> 0, false);
+  return nonce;
+}
+
+export function sealBlobChunk(
+  key: Uint8Array,
+  baseNonce: Uint8Array,
+  index: number,
+  plaintext: Uint8Array,
+): Uint8Array {
+  return gcm(key, chunkNonce(baseNonce, index)).encrypt(plaintext);
+}
+
+export function openBlobChunk(
+  key: Uint8Array,
+  baseNonce: Uint8Array,
+  index: number,
+  ciphertext: Uint8Array,
+): Uint8Array {
+  return gcm(key, chunkNonce(baseNonce, index)).decrypt(ciphertext);
+}
+
+/** Ciphertext length of a chunked blob over `plaintextSize`
+ *  bytes at `chunkSize` — the envelope's blob.size must
+ *  equal this exactly, or the object is not the blob the
+ *  envelope describes. */
+export function chunkedBlobSize(plaintextSize: number, chunkSize: number): number {
+  if (plaintextSize === 0) return GCM_TAG_BYTES;
+  const chunks = Math.ceil(plaintextSize / chunkSize);
+  return plaintextSize + chunks * GCM_TAG_BYTES;
+}
+
+/** An incremental sha256 for streaming file hashing —
+ *  bounded memory at any file size. */
+export interface Sha256Stream {
+  update: (bytes: Uint8Array) => void;
+  digestHex: () => string;
+}
+
+export function createSha256(): Sha256Stream {
+  const hash = sha256.create();
+  return {
+    update: (bytes) => {
+      hash.update(bytes);
+    },
+    digestHex: () => bytesToHex(hash.digest()),
+  };
+}

@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import type { DocumentClip } from './types';
 
 /**
- * Phone-only document clips: the curated type set, where
+ * Document clips: the curated type set, where
  * the bytes live, and the lazy bridge to the system viewer.
  *
  * The set is deliberately exact (Femi, Dec 10, 2026:

@@ -6,7 +6,7 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import type { VideoClip } from './types';
 
 /**
- * Phone-only video clips: where the bytes live, and the lazy
+ * Video clips: where the bytes live, and the lazy
  * bridge to expo-video.
  *
  * expo-video is a native module, and OTA delivers this code to
