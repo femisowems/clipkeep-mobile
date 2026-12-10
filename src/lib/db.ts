@@ -38,6 +38,18 @@ export const PREF_PROTECTED_DRAWER_HINT_SEEN_KEY = 'prefProtectedDrawerHintSeen'
  *  method stays reachable. Defaults to fingerprint. */
 export const PREF_DEFAULT_UNLOCK_KEY = 'prefDefaultUnlock';
 export type DefaultUnlock = 'fingerprint' | 'pin';
+/** How the Protected rooms are reached from the Gallery
+ *  (Variation A + Settings choice, Dec 10, 2026): the slim
+ *  strip, the edge tab, both (the default), or neither.
+ *  'none' never strands the rooms — Settings → Privacy
+ *  keeps an always-available Open Protected row. */
+export const PREF_PROTECTED_ACCESS_KEY = 'prefProtectedAccess';
+export type ProtectedAccess = 'both' | 'strip' | 'edge' | 'none';
+/** The edge tab's vertical position as a fraction of the
+ *  window height (its top edge), dragged up/down along the
+ *  right edge and persisted across launches. */
+export const PREF_EDGE_TAB_POSITION_KEY = 'prefEdgeTabPosition';
+export const EDGE_TAB_DEFAULT_POSITION = 0.38;
 
 /** The Protected rooms (Dec 10, 2026): a clip's room is a
  *  store column, never a payload field — the same discipline
@@ -307,6 +319,7 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
        '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
        '${PREF_DEFAULT_UNLOCK_KEY}',
+       '${PREF_PROTECTED_ACCESS_KEY}', '${PREF_EDGE_TAB_POSITION_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}',
        '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}'
      );`,
@@ -917,4 +930,42 @@ export async function getDefaultUnlock(): Promise<DefaultUnlock> {
 
 export async function setDefaultUnlock(choice: DefaultUnlock): Promise<void> {
   await setMeta(PREF_DEFAULT_UNLOCK_KEY, choice);
+}
+
+/** Protected access choice for the Gallery doors. Both the
+ *  slim strip and the edge tab unless the user picked
+ *  otherwise in Settings — an unset or unrecognised value
+ *  means both. */
+export async function getProtectedAccess(): Promise<ProtectedAccess> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    PREF_PROTECTED_ACCESS_KEY,
+  );
+  return row?.value === 'strip' || row?.value === 'edge' || row?.value === 'none'
+    ? row.value
+    : 'both';
+}
+
+export async function setProtectedAccess(choice: ProtectedAccess): Promise<void> {
+  await setMeta(PREF_PROTECTED_ACCESS_KEY, choice);
+}
+
+/** The edge tab's persisted vertical position (fraction of
+ *  window height). Unset or invalid means the default. */
+export async function getEdgeTabPosition(): Promise<number> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    PREF_EDGE_TAB_POSITION_KEY,
+  );
+  const parsed = row ? Number(row.value) : NaN;
+  return Number.isFinite(parsed)
+    ? Math.min(1, Math.max(0, parsed))
+    : EDGE_TAB_DEFAULT_POSITION;
+}
+
+export async function setEdgeTabPosition(fraction: number): Promise<void> {
+  const clamped = Math.min(1, Math.max(0, fraction));
+  await setMeta(PREF_EDGE_TAB_POSITION_KEY, String(clamped));
 }
