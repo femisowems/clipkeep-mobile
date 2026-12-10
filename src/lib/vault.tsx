@@ -12,7 +12,7 @@ import { AppState } from 'react-native';
 
 import { biometricAvailable, biometricUnlock } from './biometrics';
 import {
-  getDefaultUnlock,
+  resolveDefaultUnlock,
   getProtectedAccess,
   getProtectedRooms,
   markAllRoomRowsDirty,
@@ -195,6 +195,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const hardware = await biometricAvailable();
     setBiometricsAvailable(hardware);
     setBiometricsReady(hardware && (await getStoredVaultKey()) !== null);
+    return hardware;
   }, []);
 
   // Initial state: configured iff vault parameters exist.
@@ -205,11 +206,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // Biometrics readiness resolves BEFORE the status, so
       // the locked gate never flashes the PIN entry and then
       // swaps in the biometrics button (Dec 10, 2026 audit).
-      await refreshBiometrics();
+      const hardware = await refreshBiometrics();
       // The default-unlock choice also resolves before the
       // status, so the gate's first presentation already
       // follows it (no PIN flash, no missed auto-prompt).
-      setDefaultUnlockState(await getDefaultUnlock());
+      // resolveDefaultUnlock runs the fingerprint-default
+      // migration: a legacy non-explicit 'pin' flips to
+      // fingerprint once biometrics exist (step 15).
+      setDefaultUnlockState(await resolveDefaultUnlock(hardware));
       setProtectedAccessState(await getProtectedAccess());
       setProtectedRoomsState(await getProtectedRooms());
       const throttle = await getPinThrottle();

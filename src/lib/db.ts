@@ -37,6 +37,13 @@ export const PREF_PROTECTED_DRAWER_HINT_SEEN_KEY = 'prefProtectedDrawerHintSeen'
  *  reveals the PIN entry by default. Either way the other
  *  method stays reachable. Defaults to fingerprint. */
 export const PREF_DEFAULT_UNLOCK_KEY = 'prefDefaultUnlock';
+/** Set once the user picks a default unlock in Settings
+ *  (or the fingerprint-default migration below has run).
+ *  A stored 'pin' WITHOUT this marker predates it — it may
+ *  be a forced choice from when biometrics were unavailable
+ *  in the installed binary, so it does not count as an
+ *  explicit preference (Session 14, step 15). */
+export const PREF_DEFAULT_UNLOCK_EXPLICIT_KEY = 'prefDefaultUnlockExplicit';
 export type DefaultUnlock = 'fingerprint' | 'pin';
 /** How the Protected rooms are reached from the Gallery
  *  (Variation A + Settings choice, Dec 10, 2026): the slim
@@ -408,6 +415,7 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
        '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
        '${PREF_DEFAULT_UNLOCK_KEY}',
+       '${PREF_DEFAULT_UNLOCK_EXPLICIT_KEY}',
        '${PREF_PROTECTED_ACCESS_KEY}', '${PREF_PROTECTED_ROOMS_KEY}',
        '${PREF_EDGE_TAB_POSITION_KEY}',
        '${PREF_SUMMARY_CARD_STYLE_KEY}',
@@ -1071,6 +1079,39 @@ export async function getDefaultUnlock(): Promise<DefaultUnlock> {
 
 export async function setDefaultUnlock(choice: DefaultUnlock): Promise<void> {
   await setMeta(PREF_DEFAULT_UNLOCK_KEY, choice);
+  // A Settings pick is explicit and sticks — including a
+  // deliberate PIN choice after biometrics arrive.
+  await setPrefBool(PREF_DEFAULT_UNLOCK_EXPLICIT_KEY, true);
+}
+
+/** Whether the stored default-unlock choice was made
+ *  explicitly in Settings (see the key's comment). */
+export function getDefaultUnlockExplicit(): Promise<boolean> {
+  return getPrefBool(PREF_DEFAULT_UNLOCK_EXPLICIT_KEY, false);
+}
+
+/** Fingerprint-default migration (Session 14, step 15):
+ *  fingerprint is the default unless the user switched it
+ *  in Settings. A legacy stored 'pin' with no explicit
+ *  marker — possibly forced while biometrics were missing
+ *  from the binary — flips back to fingerprint the first
+ *  time biometrics are actually available, and is marked
+ *  settled so it never flips again. Returns the choice to
+ *  present. */
+export async function resolveDefaultUnlock(
+  biometricsAvailable: boolean,
+): Promise<DefaultUnlock> {
+  const choice = await getDefaultUnlock();
+  if (
+    choice === 'pin' &&
+    biometricsAvailable &&
+    !(await getDefaultUnlockExplicit())
+  ) {
+    await setMeta(PREF_DEFAULT_UNLOCK_KEY, 'fingerprint');
+    await setPrefBool(PREF_DEFAULT_UNLOCK_EXPLICIT_KEY, true);
+    return 'fingerprint';
+  }
+  return choice;
 }
 
 /** Protected access choice for the Gallery doors. Both the

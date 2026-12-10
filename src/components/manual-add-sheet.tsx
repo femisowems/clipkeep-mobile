@@ -1,6 +1,7 @@
-import { useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -51,8 +52,9 @@ import {
  * Armed (swipe the + right first): the sheet wears vault
  * mustard with a Private banner, and every add lands in
  * the Private room — text included — then the arm clears
- * (one-shot). A detected secret still routes to Sensitive
- * or is refused, per the capture funnel. Closing the sheet
+ * (one-shot). The arm is explicit intent: it wins over
+ * secret detection and "Exclude passwords" (Session 14,
+ * step 19). Closing the sheet
  * without adding, or cancelling a picker, leaves the arm
  * in place until a save lands or it is swiped away.
  *
@@ -157,6 +159,26 @@ export function ManualAddSheet({
   const [composer, setComposer] = useState<ComposerKind | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState<ManualKind | null>(null);
+  // Android's transparent Modal does not resize for the
+  // keyboard, and KeyboardAvoidingView alone left the
+  // composers covered (Session 14, steps 8–9). Track the
+  // keyboard height and lift the sheet by it ourselves;
+  // iOS keeps the padding behaviour below.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      (event) => setKeyboardHeight(event.endCoordinates.height),
+    );
+    const hide = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setKeyboardHeight(0),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   const mediaAvailable = mediaPickerAvailable();
   const documentAvailable = documentPickerAvailable();
@@ -289,7 +311,12 @@ export function ManualAddSheet({
       onRequestClose={close}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.root}>
+        style={[
+          styles.root,
+          Platform.OS === 'android' && keyboardHeight > 0
+            ? { paddingBottom: keyboardHeight }
+            : null,
+        ]}>
         <Pressable
           style={styles.backdrop}
           onPress={close}
@@ -525,8 +552,13 @@ function Composer({
           ? 'Enter a web link, like example.com or https://example.com/page.'
           : null;
 
+  const scrollRef = useRef<ScrollView>(null);
   return (
-    <View>
+    <ScrollView
+      ref={scrollRef}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={styles.composerContent}>
       {kind === 'color' ? (
         <>
           <View style={styles.swatchGrid}>
@@ -583,6 +615,11 @@ function Composer({
                 : '#0E7C6F'
         }
         placeholderTextColor={theme.placeholder}
+        onFocus={() =>
+          // Keep the input (and Save under it) in view once
+          // the keyboard lifts the sheet.
+          setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60)
+        }
         accessibilityLabel={composerTitle(kind)}
         style={[
           styles.input,
@@ -627,7 +664,7 @@ function Composer({
           </ThemedText>
         )}
       </Pressable>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -698,6 +735,7 @@ const styles = StyleSheet.create({
   tileLabel: { fontSize: 13, fontWeight: '700' },
   tileNote: { fontSize: 10.5, fontWeight: '600' },
   pressed: { opacity: 0.75 },
+  composerContent: { paddingBottom: Spacing.two },
   swatchGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
