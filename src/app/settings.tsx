@@ -29,20 +29,19 @@ import {
   getExcludeCredentials,
   getHistoryLimit,
   getLastRev,
-  getSecretsLocalOnly,
   getSkipDuplicates,
   getSnippetName,
   getSyncEnabled,
   getWifiOnlySync,
   setExcludeCredentials,
   setHistoryLimit,
-  setSecretsLocalOnly,
   setSkipDuplicates,
   setSnippetName,
   setSyncEnabled,
   setWifiOnlySync,
 } from '@/lib/db';
 import { useSession } from '@/lib/session';
+import { useVault } from '@/lib/vault';
 
 /**
  * Which build is actually running. The app version only changes
@@ -92,8 +91,14 @@ export default function SettingsScreen() {
   const [syncEnabled, setSyncEnabledState] = useState(true);
   const [wifiOnly, setWifiOnlyState] = useState(false);
   const [skipDuplicates, setSkipDuplicatesState] = useState(true);
-  const [secretsLocalOnly, setSecretsLocalOnlyState] = useState(true);
   const [excludeCredentials, setExcludeCredentialsState] = useState(false);
+  // The vault (Protected rooms): status comes from the
+  // VaultProvider; the change-passphrase form is local state.
+  const vault = useVault();
+  const [changingPass, setChangingPass] = useState(false);
+  const [currentPass, setCurrentPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [vaultNote, setVaultNote] = useState<string | null>(null);
   const [historyLimit, setHistoryLimitState] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [accountNote, setAccountNote] = useState<string | null>(null);
@@ -109,7 +114,7 @@ export default function SettingsScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [count, rev, pending, name, sync, wifi, skip, secrets, exclude, limit] =
+      const [count, rev, pending, name, sync, wifi, skip, exclude, limit] =
         await Promise.all([
           countClips(),
           getLastRev(),
@@ -118,7 +123,6 @@ export default function SettingsScreen() {
           getSyncEnabled(),
           getWifiOnlySync(),
           getSkipDuplicates(),
-          getSecretsLocalOnly(),
           getExcludeCredentials(),
           getHistoryLimit(),
         ]);
@@ -130,7 +134,6 @@ export default function SettingsScreen() {
       setSyncEnabledState(sync);
       setWifiOnlyState(wifi);
       setSkipDuplicatesState(skip);
-      setSecretsLocalOnlyState(secrets);
       setExcludeCredentialsState(exclude);
       setHistoryLimitState(limit);
     })();
@@ -141,6 +144,25 @@ export default function SettingsScreen() {
 
   const saveSnippetName = () => {
     void setSnippetName(snippetName.trim());
+  };
+
+  const applyPassphraseChange = async () => {
+    if (newPass.length < 8) {
+      setVaultNote('The new passphrase needs at least 8 characters.');
+      return;
+    }
+    const ok = await vault.changePassphrase(currentPass, newPass);
+    if (ok) {
+      setCurrentPass('');
+      setNewPass('');
+      setChangingPass(false);
+      setVaultNote(
+        'Passphrase changed. Use the new passphrase when you unlock the rooms on your other devices.',
+      );
+      void syncNow();
+    } else {
+      setVaultNote('The current passphrase didn’t check out — nothing was changed.');
+    }
   };
 
   const syncNow = async () => {
@@ -491,15 +513,71 @@ export default function SettingsScreen() {
               PRIVACY
             </ThemedText>
             <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
-              <ToggleRow
-                title="Sensitive clips stay on this phone"
-                sub="Passwords, keys and cards detected at save time are marked and never sync"
-                value={secretsLocalOnly}
-                onValueChange={(value) => {
-                  setSecretsLocalOnlyState(value);
-                  void setSecretsLocalOnly(value);
-                }}
-              />
+              <View style={styles.cardText}>
+                <ThemedText style={styles.rowTitle}>Protected rooms vault</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {vault.status === 'unconfigured'
+                    ? 'Not set up yet — open the Sensitive room or Private vault from the Gallery’s Protected band to create your vault passphrase. Detected secrets are kept in the Sensitive room either way.'
+                    : vault.status === 'unlocked'
+                      ? 'Unlocked right now. Your Sensitive and Private clips live behind this one gate.'
+                      : 'Locked. Your Sensitive and Private clips live behind this one gate.'}
+                </ThemedText>
+              </View>
+              {vault.status !== 'unconfigured' ? (
+                <>
+                  {changingPass ? (
+                    <View style={styles.vaultForm}>
+                      <TextInput
+                        value={currentPass}
+                        onChangeText={setCurrentPass}
+                        placeholder="Current passphrase"
+                        placeholderTextColor={theme.textSecondary}
+                        secureTextEntry
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={[styles.vaultInput, { color: theme.text, borderColor: theme.border }]}
+                      />
+                      <TextInput
+                        value={newPass}
+                        onChangeText={setNewPass}
+                        placeholder="New passphrase"
+                        placeholderTextColor={theme.textSecondary}
+                        secureTextEntry
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={[styles.vaultInput, { color: theme.text, borderColor: theme.border }]}
+                        returnKeyType="done"
+                        onSubmitEditing={() => void applyPassphraseChange()}
+                      />
+                      <View style={styles.vaultFormRow}>
+                        <Pressable onPress={() => void applyPassphraseChange()} hitSlop={8}>
+                          <ThemedText type="linkPrimary">Change passphrase</ThemedText>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            setChangingPass(false);
+                            setCurrentPass('');
+                            setNewPass('');
+                          }}
+                          hitSlop={8}>
+                          <ThemedText type="small" themeColor="textSecondary">
+                            Cancel
+                          </ThemedText>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable onPress={() => setChangingPass(true)} hitSlop={8}>
+                      <ThemedText type="linkPrimary">Change vault passphrase</ThemedText>
+                    </Pressable>
+                  )}
+                  {vaultNote ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {vaultNote}
+                    </ThemedText>
+                  ) : null}
+                </>
+              ) : null}
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <ToggleRow
                 title="Exclude password apps"
@@ -711,6 +789,16 @@ const styles = StyleSheet.create({
   },
   cardText: { flex: 1 },
   rowTitle: { ...TypeScale.rowTitle },
+  vaultForm: { gap: Spacing.two },
+  vaultInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 9,
+    fontSize: 14,
+    fontFamily: Fonts.sans,
+  },
+  vaultFormRow: { flexDirection: 'row', gap: Spacing.three, alignItems: 'center' },
   divider: { height: 1 },
   accountRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   avatar: {

@@ -73,5 +73,46 @@
     "pinned": false, "board": null,
     "origin": { "deviceId": "device-phone-1", "platform": "android" },
     "deleted": false
+  },
+  {
+    "schema": 1, "id": "99999999-9999-4999-8999-999999999999", "kind": "text",
+    "sourceApp": "Chrome", "sourceId": null,
+    "createdAt": 1765001100, "updatedAt": 1765001100,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": false,
+    "protected": {
+      "v": 1, "room": "sensitive",
+      "kdfSalt": "BwcHBwcHBwcHBwcHBwcHBw==", "iter": 1000,
+      "nonce": "AwMDAwMDAwMDAwMD",
+      "ct": "MEjyPziWvBqRPdg2VIRHNwkG+S9+1Ta/8PtsgZXJ+z+SQA=="
+    }
+  },
+  {
+    "schema": 1, "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "kind": "image",
+    "sourceApp": "Photos", "sourceId": null,
+    "createdAt": 1765001200, "updatedAt": 1765001200,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": false,
+    "protected": {
+      "v": 1, "room": "private",
+      "kdfSalt": "BwcHBwcHBwcHBwcHBwcHBw==", "iter": 1000,
+      "nonce": "BQUFBQUFBQUFBQUF",
+      "ct": "YgDiz0fpRNenQW31NZm1FQDWuXRLBoeJJgdUgj+iw46WGaw708aVWynvopWqyUACiAnpKhpIgovYBonkfZFU0XDdOcdTmpBh43zUWDHZ4IQEwTpPYCrQs80LtgMCtkpLYb/2cXIPnrIocuVLf6WCbL/ElzoMF8glCR1xZsTzF11aDkpbpH3RBGe7oUkazUFWpK6Ygth+dD1aBL4H",
+      "blob": {
+        "sha256": "0588128369146393567015a6d88b93e1449861445f58a912c68024c056d6cf61",
+        "ext": "png", "size": 51,
+        "nonce": "CQkJCQkJCQkJCQkJ"
+      }
+    }
+  },
+  {
+    "schema": 1, "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "kind": "text",
+    "sourceApp": "Chrome", "sourceId": null,
+    "createdAt": 1765001300, "updatedAt": 1765001400,
+    "pinned": false, "board": null,
+    "origin": { "deviceId": "device-phone-1", "platform": "android" },
+    "deleted": true
   }
 ]

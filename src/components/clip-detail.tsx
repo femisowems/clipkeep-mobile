@@ -36,6 +36,9 @@ export interface ClipPatch {
   deleted?: boolean;
   isSnippet?: boolean;
   text?: string;
+  /** Move into a Protected room (or out, with null). The room
+   *  is a store column, never a payload field. */
+  room?: import('@/lib/db').ClipRoom | null;
 }
 
 /**
@@ -58,16 +61,16 @@ export function ClipDetail({
   boards,
   onMutate,
   onClose,
-  secret = false,
+  room = null,
 }: {
   clip: LocalClip | null;
   tokens: TokenProvider;
   boards: BoardCount[];
   onMutate: (patch: ClipPatch) => Promise<LocalClip | null>;
   onClose: () => void;
-  /** True when capture-time detection marked this clip
-   *  sensitive — it stays on this phone and never syncs. */
-  secret?: boolean;
+  /** The Protected room this clip lives in, if any — a store
+   *  column the Gallery reads, never a record field. */
+  room?: import('@/lib/db').ClipRoom | null;
 }) {
   const theme = useTheme();
   const [fetched, setFetched] = useState<{ clipId: string; url: string } | null>(null);
@@ -324,8 +327,11 @@ export function ClipDetail({
               {clip.board ? <MetaRow label="Board" value={clip.board} /> : null}
               {clip.pinned ? <MetaRow label="Pinned" value="Yes" /> : null}
               {!isVideoClip(clip) && clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
-              {secret ? (
-                <MetaRow label="Sensitive" value="Stays on this phone — never synced" />
+              {room === 'sensitive' ? (
+                <MetaRow label="Sensitive" value="In the Sensitive room — behind your vault" />
+              ) : null}
+              {room === 'private' ? (
+                <MetaRow label="Private" value="In the Private vault — behind your vault" />
               ) : null}
               {isVideoClip(clip) ? (
                 <>
@@ -389,6 +395,17 @@ export function ClipDetail({
               tint={theme.primary}
               onPress={() => setPickerOpen(true)}
             />
+            {room ? (
+              <ActionButton
+                icon={{ ios: 'lock.open', android: 'lock_open', web: 'lock_open' }}
+                label="Unprotect"
+                tint={theme.primary}
+                onPress={async () => {
+                  await onMutate({ room: null });
+                  onClose();
+                }}
+              />
+            ) : null}
             <Pressable
               onPress={() => {
                 if (confirmingDelete) {

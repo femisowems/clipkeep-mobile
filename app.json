@@ -34,6 +34,12 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow ClipKeep to use Face ID to unlock your Protected rooms."
+        }
+      ],
       "expo-sqlite",
       [
         "expo-share-intent",

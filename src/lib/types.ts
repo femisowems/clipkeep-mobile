@@ -1,9 +1,60 @@
 /**
+ * The encryption envelope a Protected-room record carries on
+ * the wire (Dec 10, 2026). The record's content keys (text,
+ * linkTitle, image, ocrText, file) are ABSENT — everything
+ * content-bearing lives inside `ct`, AES-256-GCM under the
+ * vault key (PBKDF2-HMAC-SHA256 of the user's vault
+ * passphrase; the per-vault salt and iteration count travel
+ * in the envelope so any device with the passphrase derives
+ * the same key). The backend stores the envelope verbatim
+ * and can read none of it. `blob`, when present, is the
+ * clip's image bytes, encrypted the same way and addressed
+ * in S3 by the sha256 of the CIPHERTEXT — the presign route
+ * never sees plaintext bytes for a protected clip.
+ */
+export interface ProtectedEnvelope {
+  v: 1;
+  room: 'sensitive' | 'private';
+  /** Base64, 16 bytes — the per-vault KDF salt. */
+  kdfSalt: string;
+  /** PBKDF2-HMAC-SHA256 iteration count. */
+  iter: number;
+  /** Base64, 12 bytes — this record's GCM nonce. */
+  nonce: string;
+  /** Base64 — ciphertext + GCM tag of the content JSON. */
+  ct: string;
+  blob?: {
+    /** 64 lowercase hex — sha256 of the ciphertext bytes. */
+    sha256: string;
+    /** The plaintext file extension (the presign content type). */
+    ext: string;
+    /** Ciphertext byte length. */
+    size: number;
+    /** Base64, 12 bytes — the blob's GCM nonce. */
+    nonce: string;
+  };
+}
+
+/** The plaintext a ProtectedEnvelope seals: the record's
+ *  content keys, serialized as JSON. `image.sha256` is the
+ *  PLAINTEXT digest (the content identity local files are
+ *  addressed by); the envelope's blob block addresses the
+ *  encrypted copy in the cloud. */
+export interface ProtectedContent {
+  text?: string;
+  linkTitle?: string;
+  ocrText?: string;
+  image?: { file: string; sha256: string; width?: number; height?: number };
+  file?: { name: string; size: number; bytesSynced: boolean };
+}
+
+/**
  * The clip sync record — the on-the-wire contract every ClipKeep
  * client speaks (backend lambda/shared.ts, MOBILE-C-RESEARCH §5.2).
- * Sensitive clips never enter this format: exclusion happens at
- * capture time on each device, so there is deliberately no
- * `sensitive` field.
+ * There is deliberately no `sensitive` field: sensitivity is a
+ * Protected-room membership, and a protected record speaks it
+ * through the `protected` envelope below, with its content
+ * sealed inside — never as plaintext keys.
  */
 export interface ClipRecord {
   schema: 1;
@@ -14,6 +65,10 @@ export interface ClipRecord {
   image?: { file: string; sha256: string; width?: number; height?: number };
   ocrText?: string;
   file?: { name: string; size: number; bytesSynced: boolean };
+  /** Present only on Protected-room records: the encryption
+   *  envelope. When it is set, the content keys above are
+   *  absent — the record is sealed. */
+  protected?: ProtectedEnvelope;
   sourceApp?: string;
   sourceId?: string | null;
   /** Seconds since 1970. */

@@ -19,6 +19,7 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
 import { SignInScreen } from '@/components/sign-in';
 import { SessionProvider, useSession } from '@/lib/session';
+import { VaultProvider } from '@/lib/vault';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -52,7 +53,9 @@ export default function TabLayout() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
       <SessionProvider>
-        <Gate />
+        <VaultProvider>
+          <Gate />
+        </VaultProvider>
       </SessionProvider>
     </ThemeProvider>
   );

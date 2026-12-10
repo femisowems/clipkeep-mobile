@@ -45,7 +45,12 @@ Notes:
   that transport was never built — see MOBILE-C-RESEARCH §5.3, superseded.)
 - **Images transfer; files don't.** Image bytes move through presigned S3
   URLs (image extensions only). File clips sync metadata only in v1.
-- **Secrets never sync.** Clips the Mac flags as secrets stay on-device.
+- **Secrets never sync IN PLAINTEXT.** Clips in a Protected room (below)
+  sync fully — encrypted client-side under the user's vault key. Plaintext
+  secret sync is forbidden on every client; the backend only ever stores
+  ciphertext for a protected record. (Clips the Mac flags as secrets under
+  its own detector keep their local-only behaviour — that flag predates
+  the rooms and is a separate, Mac-local matter.)
 - **Videos never sync (mobile, v1).** A shared video is stored on the
   phone in a local-only payload shape (`kind: "video"` in the phone's
   store only — see `VideoClip` in `src/lib/types.ts`). It is not a
@@ -53,6 +58,50 @@ Notes:
   push queries exclude it by kind, and the bytes never leave the
   device. This is a local-store matter, not a contract change — the
   five wire kinds above are untouched.
+
+## Protected records (Dec 10, 2026)
+
+A record in a Protected room carries ONE extra optional key, `protected` —
+additive, so `schema` stays 1 (the `isSnippet` precedent). When it is
+present, the record's content keys (`text`, `linkTitle`, `image`,
+`ocrText`, `file`) are ABSENT and `board` is null: everything
+content-bearing is sealed inside the envelope.
+
+```jsonc
+"protected": {
+  "v": 1,
+  "room": "sensitive",                  // sensitive | private
+  "kdfSalt": "…",                       // base64, 16 bytes — per-VAULT salt, identical in every envelope
+  "iter": 210000,                       // PBKDF2-HMAC-SHA256 iterations
+  "nonce": "…",                         // base64, 12 bytes — per record
+  "ct": "…",                            // base64 — AES-256-GCM(key, nonce) over the content JSON, tag appended
+  "blob": {                             // optional — the clip's image bytes, sealed the same way
+    "sha256": "…",                      // 64 lowercase hex — sha256 of the CIPHERTEXT; the S3 address (presign route)
+    "ext": "png",
+    "size": 12345,                      // ciphertext byte length
+    "nonce": "…"                        // base64, 12 bytes
+  }
+}
+```
+
+- The key is `PBKDF2-HMAC-SHA256(passphrase UTF-8, kdfSalt, iter)` → 32
+  bytes, derived on-device from the user's vault passphrase. The salt and
+  iteration count travel in every envelope, so any device with the
+  passphrase derives the same key. The passphrase and key never leave a
+  device; the backend stores ciphertext only.
+- The sealed content JSON is `{ text?, linkTitle?, ocrText?, image?,
+  file? }` — the record's content keys. `image.sha256` inside it is the
+  PLAINTEXT digest (the content identity local files are addressed by);
+  the envelope's `blob` block addresses the encrypted copy in S3.
+- A protected TOMBSTONE carries no `protected` key and no content —
+  a delete is content-free, as with ordinary records.
+- A client that cannot open an envelope (no key yet, older build) holds
+  the record sealed: never rendered in the open library, never dropped.
+- Cross-client test vector (pinned in `contract/schema.json` and asserted
+  by both contract suites): passphrase `correct horse battery staple`,
+  salt 16×0x07, iter 1000 → key `ad95c12f…873c`; nonce 12×0x03 over
+  `{"text":"hunter2"}` → ct `MEjyPziWvBqRPdg2VIRHNwkG+S9+1Ta/8PtsgZXJ+z+SQA==`.
+- Full design: `docs/PROTECTED.md`.
 
 ## Transport — AWS (live)
 

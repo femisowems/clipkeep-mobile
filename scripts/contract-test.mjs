@@ -61,6 +61,33 @@ function isClipRecord(c) {
     if (typeof c.file.name !== 'string' || typeof c.file.size !== 'number') return false;
     if (typeof c.file.bytesSynced !== 'boolean') return false;
   }
+  if (c.protected !== undefined) {
+    // The Protected-rooms envelope (Dec 10, 2026): the backend
+    // stores it verbatim and reads none of it; the shape rules
+    // are the clients' contract with each other.
+    const p = c.protected;
+    if (typeof p !== 'object' || p === null) return false;
+    if (!Object.keys(p).every((k) => schema.protectedKeys.includes(k))) return false;
+    if (p.v !== 1) return false;
+    if (!schema.protectedRooms.includes(p.room)) return false;
+    if (typeof p.kdfSalt !== 'string' || typeof p.nonce !== 'string' || typeof p.ct !== 'string') return false;
+    if (!Number.isInteger(p.iter) || p.iter <= 0) return false;
+    if (Buffer.from(p.kdfSalt, 'base64').length !== 16) return false;
+    if (Buffer.from(p.nonce, 'base64').length !== 12) return false;
+    // A sealed record carries NO content keys — the content is
+    // inside the ciphertext or it is a leak.
+    if (c.text !== undefined || c.linkTitle !== undefined || c.image !== undefined ||
+        c.ocrText !== undefined || c.file !== undefined) return false;
+    if (c.board !== null) return false;
+    if (c.deleted) return false;
+    if (p.blob !== undefined) {
+      if (typeof p.blob !== 'object' || p.blob === null) return false;
+      if (!sameSet(Object.keys(p.blob), schema.protectedBlobKeys)) return false;
+      if (!/^[a-f0-9]{64}$/.test(p.blob.sha256)) return false;
+      if (typeof p.blob.ext !== 'string' || typeof p.blob.size !== 'number') return false;
+      if (Buffer.from(p.blob.nonce, 'base64').length !== 12) return false;
+    }
+  }
   // No keys beyond the contract, ever.
   if (!Object.keys(c).every((k) => schema.recordKeys.includes(k))) return false;
   return true;
@@ -71,6 +98,22 @@ check('fixture count covers every kind', schema.kinds.every((k) => fixtures.some
 check('fixtures include a tombstone', fixtures.some((f) => f.deleted === true));
 check('fixtures include a pinned + boarded record', fixtures.some((f) => f.pinned && f.board));
 check('fixtures include a snippet record', fixtures.some((f) => f.isSnippet === true));
+check(
+  'fixtures include protected records for both rooms',
+  schema.protectedRooms.every((room) => fixtures.some((f) => f.protected?.room === room)),
+);
+check(
+  'fixtures include a protected record with a sealed blob',
+  fixtures.some((f) => f.protected?.blob !== undefined),
+);
+check(
+  'a protected record with plaintext content keys is rejected',
+  !isClipRecord({ ...fixtures.find((f) => f.protected), text: 'leak' }),
+);
+check(
+  'a protected tombstone (envelope on a delete) is rejected',
+  !isClipRecord({ ...fixtures.find((f) => f.protected), deleted: true }),
+);
 check(
   'a non-boolean isSnippet is rejected',
   !isClipRecord({ ...fixtures[0], isSnippet: 'yes' }),
@@ -117,6 +160,58 @@ check(
   'api.ts push strips exactly rev + serverUpdatedAt',
   /\{\s*rev:\s*_rev,\s*serverUpdatedAt:\s*_srv,\s*\.\.\.rest\s*\}/.test(api),
 );
+
+console.log('protected envelope crypto vector');
+const { pbkdf2 } = await import('@noble/hashes/pbkdf2.js');
+const { sha256 } = await import('@noble/hashes/sha2.js');
+const { gcm } = await import('@noble/ciphers/aes.js');
+const { utf8ToBytes, bytesToHex } = await import('@noble/hashes/utils.js');
+const vector = schema.protectedVector;
+const vectorKey = pbkdf2(
+  sha256,
+  utf8ToBytes(vector.passphrase),
+  Buffer.from(vector.kdfSaltBase64, 'base64'),
+  { c: vector.iter, dkLen: 32 },
+);
+check('PBKDF2-HMAC-SHA256 derives the pinned key', bytesToHex(vectorKey) === vector.keyHex);
+const vectorCt = gcm(vectorKey, Buffer.from(vector.nonceBase64, 'base64')).encrypt(
+  utf8ToBytes(vector.plaintextJson),
+);
+check(
+  'AES-256-GCM seals the pinned plaintext to the pinned ciphertext',
+  Buffer.from(vectorCt).toString('base64') === vector.ctBase64,
+);
+const sensitiveFixture = fixtures.find((f) => f.protected?.room === 'sensitive');
+const opened = JSON.parse(
+  new TextDecoder().decode(
+    gcm(vectorKey, Buffer.from(sensitiveFixture.protected.nonce, 'base64')).decrypt(
+      Buffer.from(sensitiveFixture.protected.ct, 'base64'),
+    ),
+  ),
+);
+check('the sensitive fixture opens to {"text":"hunter2"}', opened.text === 'hunter2');
+const privateFixture = fixtures.find((f) => f.protected?.room === 'private');
+const openedPrivate = JSON.parse(
+  new TextDecoder().decode(
+    gcm(vectorKey, Buffer.from(privateFixture.protected.nonce, 'base64')).decrypt(
+      Buffer.from(privateFixture.protected.ct, 'base64'),
+    ),
+  ),
+);
+check(
+  'the private fixture opens to its image content',
+  openedPrivate.image?.file === 'phone-0123abcd.png' &&
+    /^[a-f0-9]{64}$/.test(openedPrivate.image?.sha256 ?? ''),
+);
+let wrongKeyRejected = false;
+try {
+  gcm(new Uint8Array(32).fill(9), Buffer.from(sensitiveFixture.protected.nonce, 'base64')).decrypt(
+    Buffer.from(sensitiveFixture.protected.ct, 'base64'),
+  );
+} catch {
+  wrongKeyRejected = true;
+}
+check('a wrong key cannot open an envelope (GCM tag)', wrongKeyRejected);
 
 if (failures > 0) {
   console.log(`\n${failures} contract check(s) FAILED`);
