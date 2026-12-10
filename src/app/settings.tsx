@@ -33,14 +33,17 @@ import {
   getLastRev,
   getSkipDuplicates,
   getSnippetName,
+  getSummaryCardStyle,
   getSyncEnabled,
   getWifiOnlySync,
   setExcludeCredentials,
   setHistoryLimit,
   setSkipDuplicates,
   setSnippetName,
+  setSummaryCardStyle,
   setSyncEnabled,
   setWifiOnlySync,
+  type SummaryCardStyle,
 } from '@/lib/db';
 import { materializeProtectedClips } from '@/lib/protected-sync';
 import { useSession } from '@/lib/session';
@@ -79,7 +82,8 @@ const HISTORY_LIMIT_OPTIONS: { label: string; value: number }[] = [
  * Sync now), the CAPTURE card (share-sheet status, duplicate
  * skipping), the PRIVACY card (sensitive clips, password
  * exclusion), the HISTORY card (limit + clear), the SNIPPETS
- * card ({myName} for fill-ins), and the ABOUT card. Every row
+ * card ({myName} for fill-ins), the APPEARANCE card (summary
+ * cards coloured or transparent), and the ABOUT card. Every row
  * here controls real behaviour — the toggles persist to the
  * meta store and the capture/sync paths read them.
  */
@@ -117,6 +121,8 @@ export default function SettingsScreen() {
   }, []);
   const [vaultNote, setVaultNote] = useState<string | null>(null);
   const [historyLimit, setHistoryLimitState] = useState(0);
+  const [summaryCardStyle, setSummaryCardStyleState] =
+    useState<SummaryCardStyle>('coloured');
   const [deleting, setDeleting] = useState(false);
   const [accountNote, setAccountNote] = useState<string | null>(null);
   const [historyNote, setHistoryNote] = useState<string | null>(null);
@@ -131,7 +137,7 @@ export default function SettingsScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [count, rev, pending, name, sync, wifi, skip, exclude, limit] =
+      const [count, rev, pending, name, sync, wifi, skip, exclude, limit, cardStyle] =
         await Promise.all([
           countClips(),
           getLastRev(),
@@ -142,6 +148,7 @@ export default function SettingsScreen() {
           getSkipDuplicates(),
           getExcludeCredentials(),
           getHistoryLimit(),
+          getSummaryCardStyle(),
         ]);
       if (cancelled) return;
       setClipCount(count);
@@ -153,6 +160,7 @@ export default function SettingsScreen() {
       setSkipDuplicatesState(skip);
       setExcludeCredentialsState(exclude);
       setHistoryLimitState(limit);
+      setSummaryCardStyleState(cardStyle);
     })();
     return () => {
       cancelled = true;
@@ -768,6 +776,56 @@ export default function SettingsScreen() {
               <ThemedText type="small" themeColor="textSecondary">
                 Fills {'{myName}'} in your snippets automatically. Kept on this phone only.
               </ThemedText>
+            </ThemedView>
+          </View>
+
+          <View style={styles.group}>
+            <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
+              APPEARANCE
+            </ThemedText>
+            <ThemedView type="surface" style={[styles.card, { borderColor: theme.border }]}>
+              <View style={styles.cardText}>
+                <ThemedText style={styles.rowTitle}>Summary cards</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  The All clips, Pinned, Boards, and Snippets cards on the Gallery.
+                  Transparent drops the solid colour fill and carries each card’s
+                  colour in its count and border instead
+                </ThemedText>
+              </View>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    { label: 'Coloured', value: 'coloured' },
+                    { label: 'Transparent', value: 'transparent' },
+                  ] as const
+                ).map((option) => {
+                  const selected = summaryCardStyle === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      onPress={() => {
+                        setSummaryCardStyleState(option.value);
+                        void setSummaryCardStyle(option.value);
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      style={[
+                        styles.chip,
+                        { borderColor: theme.border },
+                        selected && {
+                          backgroundColor: theme.primary,
+                          borderColor: theme.primary,
+                        },
+                      ]}>
+                      <ThemedText
+                        type="smallBold"
+                        style={selected ? { color: theme.onPrimary } : undefined}>
+                        {option.label}
+                      </ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </ThemedView>
           </View>
 
