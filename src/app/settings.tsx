@@ -621,6 +621,54 @@ export default function SettingsScreen() {
                 </>
               ) : null}
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <View style={styles.cardText}>
+                <ThemedText style={styles.rowTitle}>Default unlock</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {vault.biometricsReady
+                    ? 'How the Protected rooms ask first. Fingerprint prompts as soon as the locked rooms open; Vault PIN shows the PIN entry first. The other way in stays on the locked page either way.'
+                    : vault.status === 'unconfigured'
+                      ? 'Fingerprint becomes available after the one-time vault PIN setup — that setup creates the key biometrics unlock. Until then the PIN entry is the way in.'
+                      : vault.biometricsAvailable
+                        ? 'Fingerprint needs the vault key on this device first — unlock once with your PIN and it becomes available. Until then the PIN entry is the way in.'
+                        : 'Fingerprint isn’t available on this device or build yet, so the PIN entry is the way in. Your choice applies once biometrics can be offered.'}
+                </ThemedText>
+              </View>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    { label: 'Fingerprint', value: 'fingerprint' },
+                    { label: 'Vault PIN', value: 'pin' },
+                  ] as const
+                ).map((option) => {
+                  const selected = vault.defaultUnlock === option.value;
+                  const disabled =
+                    option.value === 'fingerprint' && !vault.biometricsReady;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      disabled={disabled}
+                      onPress={() => void vault.setDefaultUnlock(option.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected, disabled }}
+                      style={[
+                        styles.chip,
+                        { borderColor: theme.border },
+                        selected && {
+                          backgroundColor: theme.primary,
+                          borderColor: theme.primary,
+                        },
+                        disabled && styles.pressed,
+                      ]}>
+                      <ThemedText
+                        type="smallBold"
+                        style={selected ? { color: theme.onPrimary } : undefined}>
+                        {option.label}
+                      </ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <ToggleRow
                 title="Exclude password apps"
                 sub="Content that looks like a password isn't saved at all. Android doesn't reveal which app copied something, so ClipKeep recognises the password itself"

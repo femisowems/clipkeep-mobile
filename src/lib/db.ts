@@ -30,6 +30,13 @@ export const PREF_SWIPE_PRIVATE_HINT_SEEN_KEY = 'prefSwipePrivateHintSeen';
  *  first opened (Variation B, Dec 10, 2026); the tab itself
  *  stays as the standing affordance. */
 export const PREF_PROTECTED_DRAWER_HINT_SEEN_KEY = 'prefProtectedDrawerHintSeen';
+/** Default unlock for the Protected rooms gate (Dec 10,
+ *  2026, at Femi's request): 'fingerprint' auto-prompts
+ *  biometrics when the locked gate is presented; 'pin'
+ *  reveals the PIN entry by default. Either way the other
+ *  method stays reachable. Defaults to fingerprint. */
+export const PREF_DEFAULT_UNLOCK_KEY = 'prefDefaultUnlock';
+export type DefaultUnlock = 'fingerprint' | 'pin';
 
 /** The Protected rooms (Dec 10, 2026): a clip's room is a
  *  store column, never a payload field — the same discipline
@@ -297,6 +304,7 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_EXCLUDE_CREDENTIALS_KEY}', '${PREF_HISTORY_LIMIT_KEY}',
        '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
        '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
+       '${PREF_DEFAULT_UNLOCK_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}',
        '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}'
      );`,
@@ -883,4 +891,20 @@ export function getProtectedDrawerHintSeen(): Promise<boolean> {
 
 export function setProtectedDrawerHintSeen(seen: boolean): Promise<void> {
   return setPrefBool(PREF_PROTECTED_DRAWER_HINT_SEEN_KEY, seen);
+}
+
+/** Default unlock choice for the vault gate. Fingerprint
+ *  unless the user picked PIN in Settings — an unset or
+ *  unrecognised value means fingerprint. */
+export async function getDefaultUnlock(): Promise<DefaultUnlock> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    PREF_DEFAULT_UNLOCK_KEY,
+  );
+  return row?.value === 'pin' ? 'pin' : 'fingerprint';
+}
+
+export async function setDefaultUnlock(choice: DefaultUnlock): Promise<void> {
+  await setMeta(PREF_DEFAULT_UNLOCK_KEY, choice);
 }

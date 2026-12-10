@@ -30,6 +30,7 @@ export function SensitiveRoom({
   onMutate,
   onUnlocked,
   showHeader = true,
+  gatePresented = true,
 }: {
   clips: LocalClip[];
   onBack: () => void;
@@ -39,6 +40,9 @@ export function SensitiveRoom({
   /** False inside the Protected drawer, which provides the
    *  shared header, room tabs, and Close control. */
   showHeader?: boolean;
+  /** Drawer committed open — the gate's fingerprint
+   *  auto-prompt waits for this, not a partial pull. */
+  gatePresented?: boolean;
 }) {
   const vault = useVault();
   const [note, setNote] = useState<string | null>(null);
@@ -77,6 +81,7 @@ export function SensitiveRoom({
       {vault.status !== 'unlocked' ? (
         <VaultGate
           roomName="The Sensitive room"
+          presented={gatePresented}
           onUnlocked={onUnlocked}
           verifyPassphrase={verifyKeyAgainstStore}
         />

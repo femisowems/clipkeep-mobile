@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
   KeyboardAvoidingView,
@@ -41,8 +41,14 @@ export function VaultGate({
   roomName,
   onUnlocked,
   verifyPassphrase,
+  presented = true,
 }: {
   roomName: string;
+  /** Whether the gate is actually presented (drawer
+   *  committed open), as opposed to mounted behind a
+   *  partial edge-tab pull. The fingerprint auto-prompt
+   *  and the default PIN entry wait for presentation. */
+  presented?: boolean;
   onUnlocked?: () => Promise<void>;
   /** Passphrase verification for a vault that arrived by sync
    *  (no local check value yet): tries the derived key
@@ -55,13 +61,15 @@ export function VaultGate({
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // The locked page leads with biometrics; the PIN field is
-  // hidden until tapped for (Dec 10, 2026, at Femi's
-  // request) — it mounts fresh on reveal and unmounts on
+  // The locked page leads with the chosen default unlock
+  // (Dec 10, 2026, at Femi's request): fingerprint
+  // auto-prompts and the PIN field stays hidden until
+  // tapped for; PIN reveals the entry by default. Either
+  // way the entry mounts fresh on reveal and unmounts on
   // lock/close, so a typed PIN has nowhere to linger. It
-  // reveals itself when biometrics fails or is cancelled,
-  // and shows by default when biometrics isn't available
-  // at all (then it's the only way in).
+  // also reveals itself when biometrics fails or is
+  // cancelled, and shows by default when biometrics isn't
+  // available at all (then it's the only way in).
   const [pinRevealed, setPinRevealed] = useState(false);
 
   // A typed passphrase never survives backgrounding: the gate
@@ -83,10 +91,16 @@ export function VaultGate({
     await onUnlocked?.();
   };
 
-  const tryBiometrics = async () => {
+  // Guards the auto-prompt against a simultaneous manual
+  // tap (and vice versa): one prompt at a time.
+  const biometricBusyRef = useRef(false);
+  const tryBiometrics = useCallback(async () => {
+    if (biometricBusyRef.current) return;
+    biometricBusyRef.current = true;
     setBusy(true);
     setError(null);
     const ok = await vault.unlockWithBiometrics();
+    biometricBusyRef.current = false;
     setBusy(false);
     if (ok) {
       await finish();
@@ -100,7 +114,60 @@ export function VaultGate({
           : 'Biometrics aren’t available here yet — use your vault PIN.',
       );
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault.biometricsReady, vault.unlockWithBiometrics, onUnlocked]);
+
+  // Fingerprint is the default unlock (Dec 10, 2026, at
+  // Femi's request; Settings → Privacy → Default unlock):
+  // when the locked gate is presented — drawer committed
+  // open, or a relock while it is open — the biometric
+  // prompt fires on its own, once per presentation. A
+  // cancel/failure does not loop: tryBiometrics reveals
+  // the PIN entry and the manual button stays. The ref
+  // resets when the presentation ends (drawer closed,
+  // unlocked, backgrounded), so the next presentation
+  // prompts again. It does NOT reset on 'inactive': the
+  // biometric prompt itself can flip the app inactive,
+  // and resetting then would re-fire after a cancel.
+  const autoPromptedRef = useRef(false);
+  const tryBiometricsRef = useRef(tryBiometrics);
+  useEffect(() => {
+    tryBiometricsRef.current = tryBiometrics;
+  }, [tryBiometrics]);
+  // Foregrounding with the drawer still open is a fresh
+  // presentation (backgrounding relocked the vault), so
+  // app-active is part of the trigger. 'inactive' is
+  // ignored on purpose: the biometric prompt itself can
+  // flip the app inactive, and treating that as a new
+  // presentation would re-fire after a cancel.
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'background') setAppActive(false);
+      else if (next === 'active') setAppActive(true);
+    });
+    return () => subscription.remove();
+  }, []);
+  const autoPromptWanted =
+    presented &&
+    appActive &&
+    vault.status === 'locked' &&
+    vault.defaultUnlock === 'fingerprint' &&
+    vault.biometricsReady;
+  useEffect(() => {
+    if (!autoPromptWanted) {
+      autoPromptedRef.current = false;
+      return;
+    }
+    if (autoPromptedRef.current) return;
+    autoPromptedRef.current = true;
+    // Let the drawer spring settle before the system
+    // prompt lands on top of it.
+    const timer = setTimeout(() => {
+      void tryBiometricsRef.current();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [autoPromptWanted]);
 
   const setup = async () => {
     if (!isValidPin(passphrase)) {
@@ -231,16 +298,17 @@ export function VaultGate({
           {error}
         </ThemedText>
       ) : null}
-      {pinRevealed || !vault.biometricsReady ? (
+      {presented &&
+      (pinRevealed || !vault.biometricsReady || vault.defaultUnlock === 'pin') ? (
         <PinUnlockEntry onUnlocked={finish} verifyPassphrase={verifyPassphrase} />
-      ) : (
+      ) : presented && vault.biometricsReady ? (
         <Pressable
           onPress={() => setPinRevealed(true)}
           hitSlop={8}
           accessibilityRole="button">
           <ThemedText type="linkPrimary">Unlock with PIN instead</ThemedText>
         </Pressable>
-      )}
+      ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );

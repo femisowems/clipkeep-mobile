@@ -1044,6 +1044,7 @@ export default function GalleryScreen() {
             onMutate={mutateClipFor}
             onUnlocked={handleUnlocked}
             showHeader={false}
+            gatePresented={protectedOpen}
           />
         ) : (
           <PrivateRoom
@@ -1055,6 +1056,7 @@ export default function GalleryScreen() {
             onActions={openActions}
             onUnlocked={handleUnlocked}
             showHeader={false}
+            gatePresented={protectedOpen}
           />
         )}
       </ProtectedDrawer>
