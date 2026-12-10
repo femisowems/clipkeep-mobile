@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -1053,7 +1053,7 @@ function SwipeSaveButton({
   // A drag must never double-fire as the tap that follows it.
   const suppressTapUntil = useRef(0);
 
-  const springBack = useEffectEvent(() => {
+  const springBack = () => {
     setWillToggle(false);
     Animated.spring(translateX, {
       toValue: 0,
@@ -1061,12 +1061,10 @@ function SwipeSaveButton({
       bounciness: 6,
       speed: 18,
     }).start();
-  });
-  const shouldSwipe = useEffectEvent(
-    (dx: number, dy: number) =>
-      !capturing && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4,
-  );
-  const swipeMove = useEffectEvent((dx: number) => {
+  };
+  const shouldSwipe = (dx: number, dy: number) =>
+    !capturing && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4;
+  const swipeMove = (dx: number) => {
     // Progress toward toggling: right when idle (arm), left
     // when armed (disarm). Past the threshold the button
     // resists, so the arm point is felt in the drag as well
@@ -1080,8 +1078,8 @@ function SwipeSaveButton({
     translateX.setValue(capped * direction);
     const will = progress >= SWIPE_ARM_THRESHOLD;
     if (will !== willToggle) setWillToggle(will);
-  });
-  const swipeRelease = useEffectEvent((dx: number) => {
+  };
+  const swipeRelease = (dx: number) => {
     if (Math.abs(dx) > 12) {
       suppressTapUntil.current = Date.now() + 350;
     }
@@ -1091,7 +1089,7 @@ function SwipeSaveButton({
       else onArm();
     }
     springBack();
-  });
+  };
 
   // Raw responder props rather than PanResponder: the drag
   // distance is just pageX from the touch start, and this
