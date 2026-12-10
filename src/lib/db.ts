@@ -22,6 +22,10 @@ export const PREF_SKIP_DUPLICATES_KEY = 'prefSkipDuplicates';
 export const PREF_SECRETS_LOCAL_ONLY_KEY = 'prefSecretsLocalOnly';
 export const PREF_EXCLUDE_CREDENTIALS_KEY = 'prefExcludeCredentials';
 export const PREF_HISTORY_LIMIT_KEY = 'prefHistoryLimit';
+/** The swipe-to-arm hint under the capture button retires
+ *  after the first successful arm (Variation D, Dec 10,
+ *  2026); the chevrons on the button itself stay. */
+export const PREF_SWIPE_PRIVATE_HINT_SEEN_KEY = 'prefSwipePrivateHintSeen';
 
 /** The Protected rooms (Dec 10, 2026): a clip's room is a
  *  store column, never a payload field — the same discipline
@@ -281,6 +285,7 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_SYNC_ENABLED_KEY}', '${PREF_WIFI_ONLY_KEY}',
        '${PREF_SKIP_DUPLICATES_KEY}', '${PREF_SECRETS_LOCAL_ONLY_KEY}',
        '${PREF_EXCLUDE_CREDENTIALS_KEY}', '${PREF_HISTORY_LIMIT_KEY}',
+       '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}'
      );`,
   );
@@ -846,4 +851,14 @@ export async function getHistoryLimit(): Promise<number> {
 
 export async function setHistoryLimit(limit: number): Promise<void> {
   await setMeta(PREF_HISTORY_LIMIT_KEY, String(Math.max(0, Math.floor(limit))));
+}
+
+/** Swipe-to-arm hint: shown under the capture button until
+ *  the first private save is armed, then retired for good. */
+export function getSwipePrivateHintSeen(): Promise<boolean> {
+  return getPrefBool(PREF_SWIPE_PRIVATE_HINT_SEEN_KEY, false);
+}
+
+export function setSwipePrivateHintSeen(seen: boolean): Promise<void> {
+  return setPrefBool(PREF_SWIPE_PRIVATE_HINT_SEEN_KEY, seen);
 }
