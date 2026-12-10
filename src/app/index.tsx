@@ -265,18 +265,23 @@ export default function GalleryScreen() {
   // drawer (Dec 10, 2026): the detail view and actions sheet
   // render outside the rooms, so without this a room clip
   // stayed readable after the 60s idle relock or a
-  // background/foreground cycle locked the vault.
-  useEffect(() => {
-    if (vault.status === 'unlocked') return;
-    if (selectedRoom) {
-      setSelected(null);
-      setSelectedRoom(null);
+  // background/foreground cycle locked the vault. Adjusted
+  // during render (not an effect) so the surface is gone in
+  // the same commit that locks.
+  const [prevVaultStatus, setPrevVaultStatus] = useState(vault.status);
+  if (prevVaultStatus !== vault.status) {
+    setPrevVaultStatus(vault.status);
+    if (vault.status !== 'unlocked') {
+      if (selectedRoom) {
+        setSelected(null);
+        setSelectedRoom(null);
+      }
+      if (actionsRoom) {
+        setActionsClip(null);
+        setActionsRoom(null);
+      }
     }
-    if (actionsRoom) {
-      setActionsClip(null);
-      setActionsRoom(null);
-    }
-  }, [vault.status, selectedRoom, actionsRoom]);
+  }
 
   /** Vault unlocked: open any sealed room rows with the key
    *  (fetching sealed image bytes by their ciphertext address)
