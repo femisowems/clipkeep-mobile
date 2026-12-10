@@ -1,8 +1,9 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Linking,
   Modal,
   Pressable,
@@ -15,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BRAND_ACCENT } from '@/components/sign-in';
 import { ClipEdit } from '@/components/clip-edit';
+import { ClipFilmstrip } from '@/components/clip-filmstrip';
 import { SnippetFill } from '@/components/snippet-fill';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -29,6 +31,7 @@ import { documentTypeLabel, openDocument } from '@/lib/document';
 import { domainOf, formatBytes, formatDuration, isHexColor, relativeTime } from '@/lib/format';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
 import { isDocumentClip, isLocalOnlyClip, isVideoClip, type LocalClip } from '@/lib/types';
+import { useVault } from '@/lib/vault';
 import { localVideoUri } from '@/lib/video';
 
 export interface ClipPatch {
@@ -63,6 +66,8 @@ export function ClipDetail({
   onMutate,
   onClose,
   room = null,
+  scope,
+  onSelectClip,
 }: {
   clip: LocalClip | null;
   tokens: TokenProvider;
@@ -72,8 +77,16 @@ export function ClipDetail({
   /** The Protected room this clip lives in, if any — a store
    *  column the Gallery reads, never a record field. */
   room?: import('@/lib/db').ClipRoom | null;
+  /** The list this clip was opened from (Gallery scope or a
+   *  room's run) — the filmstrip's run. Absent or single-clip
+   *  scopes render no strip. */
+  scope?: LocalClip[];
+  /** Move the detail to another clip in the scope (filmstrip
+   *  tap/scrub, detail swipe). */
+  onSelectClip?: (clip: LocalClip) => void;
 }) {
   const theme = useTheme();
+  const vault = useVault();
   const [fetched, setFetched] = useState<{ clipId: string; url: string } | null>(null);
   const [copiedClipId, setCopiedClipId] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -171,6 +184,64 @@ export function ClipDetail({
     setOpenNote(null);
   }
 
+  // Swipe-to-step (Variation D): a clear horizontal drag on
+  // the hero card steps to the neighbouring clip in scope —
+  // 48pt to commit, rubber-band resistance past either end,
+  // snap back otherwise. Raw responder props, capture only
+  // once horizontal intent is unambiguous, so vertical
+  // scrolling and text selection keep working. The
+  // filmstrip follows the selection on its own.
+  const [heroShift] = useState(() => new Animated.Value(0));
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const scopeIndex = scope && clipId ? scope.findIndex((entry) => entry.id === clipId) : -1;
+  const canStep = !!scope && !!onSelectClip && scopeIndex >= 0 && scope.length > 1;
+
+  const settleHero = () => {
+    Animated.spring(heroShift, {
+      toValue: 0,
+      useNativeDriver: true,
+      speed: 22,
+      bounciness: 4,
+    }).start();
+  };
+
+  const heroResponder = {
+    onMoveShouldSetResponderCapture: (event: { nativeEvent: { pageX: number; pageY: number } }) => {
+      if (!canStep) return false;
+      if (!swipeStartRef.current) {
+        swipeStartRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+        return false;
+      }
+      const dx = event.nativeEvent.pageX - swipeStartRef.current.x;
+      const dy = event.nativeEvent.pageY - swipeStartRef.current.y;
+      return Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.4;
+    },
+    onResponderMove: (event: { nativeEvent: { pageX: number } }) => {
+      if (!swipeStartRef.current || !scope) return;
+      const dx = event.nativeEvent.pageX - swipeStartRef.current.x;
+      const atStart = scopeIndex <= 0 && dx > 0;
+      const atEnd = scopeIndex >= scope.length - 1 && dx < 0;
+      heroShift.setValue(atStart || atEnd ? dx * 0.35 : dx);
+    },
+    onResponderRelease: (event: { nativeEvent: { pageX: number } }) => {
+      const start = swipeStartRef.current;
+      swipeStartRef.current = null;
+      settleHero();
+      if (!start || !scope || !onSelectClip) return;
+      const dx = event.nativeEvent.pageX - start.x;
+      if (Math.abs(dx) < 48) return;
+      const nextIndex = scopeIndex + (dx < 0 ? 1 : -1);
+      const next = scope[nextIndex];
+      if (!next) return;
+      if (room) vault.poke();
+      onSelectClip(next);
+    },
+    onResponderTerminate: () => {
+      swipeStartRef.current = null;
+      settleHero();
+    },
+  };
+
   if (!clip) return null;
 
   const imageUrl = localUri ?? (fetched?.clipId === clip.id ? fetched.url : null);
@@ -262,14 +333,94 @@ export function ClipDetail({
             </View>
           </View>
 
+          {room ? (
+            <View style={styles.roomChrome}>
+              {room === 'private' && scope && scope.length > 1 && scopeIndex >= 0 ? (
+                scope.length <= 24 ? (
+                  <View style={styles.segments} accessibilityElementsHidden>
+                    {scope.map((entry, index) => (
+                      <View
+                        key={entry.id}
+                        style={[
+                          styles.segment,
+                          {
+                            backgroundColor:
+                              index === scopeIndex ? theme.vault : theme.backgroundSelected,
+                          },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                ) : (
+                  <View style={[styles.segmentTrack, { backgroundColor: theme.backgroundSelected }]}>
+                    <View
+                      style={[
+                        styles.segmentFill,
+                        {
+                          backgroundColor: theme.vault,
+                          width: `${((scopeIndex + 1) / scope.length) * 100}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                )
+              ) : null}
+              <View style={styles.roomChromeRow}>
+                <View
+                  style={[
+                    styles.roomChip,
+                    {
+                      backgroundColor: room === 'private' ? theme.vault : theme.backgroundSelected,
+                    },
+                  ]}>
+                  <SymbolView
+                    name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+                    size={12}
+                    tintColor={room === 'private' ? theme.onVault : theme.textSecondary}
+                  />
+                  <ThemedText
+                    style={[
+                      styles.roomChipText,
+                      { color: room === 'private' ? theme.onVault : theme.textSecondary },
+                    ]}>
+                    {room === 'private' ? 'Private' : 'Sensitive'}
+                  </ThemedText>
+                </View>
+                <View style={styles.roomChromeSpacer} />
+                <View
+                  style={[styles.countdownPill, { backgroundColor: theme.backgroundSelected }]}
+                  accessibilityLabel={`Auto-locks in ${vault.secondsLeft} seconds`}>
+                  <SymbolView
+                    name={{ ios: 'timer', android: 'timer', web: 'timer' }}
+                    size={13}
+                    tintColor={theme.textSecondary}
+                  />
+                  <ThemedText style={[styles.countdownText, { color: theme.textSecondary }]}>
+                    {vault.secondsLeft}s
+                  </ThemedText>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
           <ScrollView contentContainerStyle={styles.content}>
+            <Animated.View
+              style={{ transform: [{ translateX: heroShift }] }}
+              {...heroResponder}>
             <ThemedView type="surface" style={[styles.heroCard, { borderColor: theme.border }]}>
               {isVideoClip(clip) ? (
-                <VideoPlayerView uri={localVideoUri(clip)} style={styles.videoPlayer} />
+                <VideoPlayerView
+                  uri={localVideoUri(clip)}
+                  style={[styles.videoPlayer, room === 'private' && styles.privateMedia]}
+                />
               ) : clip.kind === 'image' ? (
                 imageUrl ? (
                   <Pressable onPress={() => setImageFullOpen(true)}>
-                    <Image source={{ uri: imageUrl }} style={styles.fullImage} contentFit="cover" />
+                    <Image
+                      source={{ uri: imageUrl }}
+                      style={[styles.fullImage, room === 'private' && styles.privateMedia]}
+                      contentFit="cover"
+                    />
                   </Pressable>
                 ) : (
                   <View style={[styles.imagePlaceholder, { backgroundColor: theme.backgroundElement }]}>
@@ -325,6 +476,7 @@ export function ClipDetail({
                 </ThemedText>
               ) : null}
             </ThemedView>
+            </Animated.View>
 
             {clip.kind === 'image' && clip.ocrText ? (
               <ThemedView type="surface" style={[styles.ocrCard, { borderColor: theme.border }]}>
@@ -381,6 +533,17 @@ export function ClipDetail({
               ) : null}
             </ThemedView>
           </ScrollView>
+
+          {scope && onSelectClip ? (
+            <ClipFilmstrip
+              clips={scope}
+              currentId={clip.id}
+              tokens={tokens}
+              room={room}
+              onSelect={onSelectClip}
+              onInteract={room ? () => vault.poke() : undefined}
+            />
+          ) : null}
 
           <View style={styles.actions}>
             {isSnippetClip ? (
@@ -677,6 +840,32 @@ const styles = StyleSheet.create({
   detailTitle: { fontSize: 16, fontWeight: '800', flex: 1 },
   topBarRight: { flexDirection: 'row', gap: Spacing.three, alignItems: 'center' },
   content: { padding: Spacing.three, gap: Spacing.three },
+  roomChrome: { paddingHorizontal: Spacing.three, gap: Spacing.two, paddingBottom: Spacing.one },
+  segments: { flexDirection: 'row', gap: 5 },
+  segment: { flex: 1, height: 3.5, borderRadius: 2 },
+  segmentTrack: { height: 3.5, borderRadius: 2, overflow: 'hidden' },
+  segmentFill: { height: '100%', borderRadius: 2 },
+  roomChromeRow: { flexDirection: 'row', alignItems: 'center' },
+  roomChromeSpacer: { flex: 1 },
+  roomChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  roomChipText: { fontSize: 12, fontWeight: '800' },
+  countdownPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  countdownText: { fontFamily: Fonts.mono, fontSize: 12.5, fontWeight: '700' },
+  privateMedia: { height: 340, marginHorizontal: -18, borderRadius: 0 },
   heroCard: {
     borderWidth: 1,
     borderRadius: 18,

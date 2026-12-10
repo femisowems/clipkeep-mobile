@@ -251,6 +251,20 @@ export default function GalleryScreen() {
   const [pendingCount, setPendingCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<LocalClip | null>(null);
+  // The run the detail filmstrip scrubs (Variation D): a
+  // snapshot of the list the clip was opened from — Gallery
+  // scope (summary card / board / search / kind filter) or a
+  // Protected room's clips. Snapshotted at open so mutating
+  // the clip (pin, board move) doesn't reshuffle the run
+  // mid-scrub; cleared when the detail closes.
+  const [detailScope, setDetailScope] = useState<LocalClip[] | null>(null);
+  // Latest scope sources for openDetail (declared before the
+  // memos that compute them): refreshed every render below.
+  const scopeSourcesRef = useRef<{
+    visible: LocalClip[];
+    sensitive: LocalClip[];
+    private: LocalClip[];
+  }>({ visible: [], sensitive: [], private: [] });
   const [actionsClip, setActionsClip] = useState<LocalClip | null>(null);
   // Settings state the Gallery reflects: the Sync master
   // toggle (the pill gains its "Sync off" state).
@@ -368,6 +382,7 @@ export default function GalleryScreen() {
       if (selectedRoom) {
         setSelected(null);
         setSelectedRoom(null);
+        setDetailScope(null);
       }
       if (actionsRoom) {
         setActionsClip(null);
@@ -407,7 +422,30 @@ export default function GalleryScreen() {
    *  resolved (the room is a store column, not a field). */
   const openDetail = useCallback((clip: LocalClip) => {
     setSelected(clip);
+    // Filmstrip run = the list this clip was opened from.
+    // Room runs win by membership; everything else is the
+    // current Gallery scope.
+    const sources = scopeSourcesRef.current;
+    setDetailScope(
+      sources.sensitive.some((entry) => entry.id === clip.id)
+        ? sources.sensitive
+        : sources.private.some((entry) => entry.id === clip.id)
+          ? sources.private
+          : sources.visible,
+    );
     void getClipRoom(clip.id).then(setSelectedRoom);
+  }, []);
+
+  /** Filmstrip / detail-swipe move: same room, freshest copy
+   *  of the clip we have (the snapshot may predate a sync). */
+  const selectDetailClip = useCallback((clip: LocalClip) => {
+    const sources = scopeSourcesRef.current;
+    const fresh =
+      sources.visible.find((entry) => entry.id === clip.id) ??
+      sources.sensitive.find((entry) => entry.id === clip.id) ??
+      sources.private.find((entry) => entry.id === clip.id) ??
+      clip;
+    setSelected(fresh);
   }, []);
   const openActions = useCallback((clip: LocalClip) => {
     setActionsClip(clip);
@@ -843,6 +881,10 @@ export default function GalleryScreen() {
     if (kindFilter.length === 0) return scoped;
     return scoped.filter((clip) => kindFilter.includes(filterKindOf(clip)));
   }, [scoped, kindFilter]);
+
+  useEffect(() => {
+    scopeSourcesRef.current = { visible, sensitive: sensitiveClips, private: privateClips };
+  }, [visible, sensitiveClips, privateClips]);
 
   const kindFilterLabel = FILTER_KINDS.filter((entry) => kindFilter.includes(entry.kind))
     .map((entry) => entry.label)
@@ -1329,8 +1371,13 @@ export default function GalleryScreen() {
         tokens={tokens}
         boards={boards}
         onMutate={mutateSelected}
-        onClose={() => setSelected(null)}
+        onClose={() => {
+          setSelected(null);
+          setDetailScope(null);
+        }}
         room={selectedRoom}
+        scope={detailScope ?? undefined}
+        onSelectClip={selectDetailClip}
       />
 
       <ClipActions

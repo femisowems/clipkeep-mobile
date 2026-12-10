@@ -40,7 +40,7 @@ export const KIND_LABELS: Record<LocalClip['kind'], string> = {
 const urlCache = new Map<string, { url: string; fetchedAt: number }>();
 const URL_TTL_MS = 10 * 60 * 1000;
 
-function useImageUrl(clip: LocalClip, tokens: TokenProvider): string | null {
+export function useImageUrl(clip: LocalClip, tokens: TokenProvider): string | null {
   const image = clip.kind === 'image' ? clip.image : undefined;
   const sha = image?.sha256;
   const ext = image ? imageExt(image.file) : '';
