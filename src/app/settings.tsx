@@ -8,6 +8,7 @@ import {
   AppState,
   Image,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,7 +17,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { isValidPin, PassphraseInput, PIN_MIN_LENGTH } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
@@ -91,6 +92,7 @@ const HISTORY_LIMIT_OPTIONS: { label: string; value: number }[] = [
 export default function SettingsScreen() {
   const { email, signOut, deleteAccount, tokens } = useSession();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [clipCount, setClipCount] = useState<number | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [lastRev, setLastRev] = useState<number | null>(null);
@@ -127,6 +129,7 @@ export default function SettingsScreen() {
   const [deleting, setDeleting] = useState(false);
   const [accountNote, setAccountNote] = useState<string | null>(null);
   const [historyNote, setHistoryNote] = useState<string | null>(null);
+  const [accessMenuOpen, setAccessMenuOpen] = useState(false);
 
   const reloadStats = useCallback(async () => {
     const [count, rev, pending] = await Promise.all([countClips(), getLastRev(), countPendingPush()]);
@@ -681,46 +684,128 @@ export default function SettingsScreen() {
               <View style={styles.cardText}>
                 <ThemedText style={styles.rowTitle}>Protected access</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
-                  How you reach the Protected rooms from the Gallery: the slim strip
-                  under the summary cards, the pull tab on the right edge (drag it up
-                  or down to move it), both, or neither. None hides both doors — the
-                  rooms still open from Open Protected below, so they are never
-                  stranded.
+                  How you reach the Protected rooms from the Gallery. Drag the
+                  edge tab up or down to move it; with None, the rooms still
+                  open from Open Protected below.
                 </ThemedText>
               </View>
-              <View style={styles.chipRow}>
-                {(
-                  [
-                    { label: 'Both', value: 'both' },
-                    { label: 'Slim strip', value: 'strip' },
-                    { label: 'Edge tab', value: 'edge' },
-                    { label: 'None', value: 'none' },
-                  ] as const
-                ).map((option) => {
-                  const selected = vault.protectedAccess === option.value;
-                  return (
+              {(() => {
+                const options = [
+                  {
+                    label: 'Both',
+                    value: 'both',
+                    sub: 'Slim strip and edge tab',
+                  },
+                  {
+                    label: 'Slim strip',
+                    value: 'strip',
+                    sub: 'The strip under the summary cards',
+                  },
+                  {
+                    label: 'Edge tab',
+                    value: 'edge',
+                    sub: 'The pull tab on the right edge',
+                  },
+                  {
+                    label: 'None',
+                    value: 'none',
+                    sub: 'No Gallery door — Open Protected below only',
+                  },
+                ] as const;
+                const current =
+                  options.find((o) => o.value === vault.protectedAccess) ??
+                  options[0];
+                return (
+                  <>
                     <Pressable
-                      key={option.value}
-                      onPress={() => void vault.setProtectedAccess(option.value)}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                      style={[
-                        styles.chip,
+                      onPress={() => setAccessMenuOpen(true)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Protected access, currently ${current.label}`}
+                      accessibilityHint="Opens the access choices"
+                      style={({ pressed }) => [
+                        styles.dropdown,
                         { borderColor: theme.border },
-                        selected && {
-                          backgroundColor: theme.primary,
-                          borderColor: theme.primary,
-                        },
+                        pressed && styles.pressed,
                       ]}>
+                      <ThemedText type="smallBold" style={styles.cardText}>
+                        {current.label}
+                      </ThemedText>
                       <ThemedText
-                        type="smallBold"
-                        style={selected ? { color: theme.onPrimary } : undefined}>
-                        {option.label}
+                        type="subtitle"
+                        themeColor="textSecondary"
+                        style={styles.dropdownChevron}>
+                        ›
                       </ThemedText>
                     </Pressable>
-                  );
-                })}
-              </View>
+                    <Modal
+                      visible={accessMenuOpen}
+                      transparent
+                      animationType="slide"
+                      onRequestClose={() => setAccessMenuOpen(false)}>
+                      <View style={styles.sheetRoot}>
+                        <Pressable
+                          style={styles.sheetBackdrop}
+                          onPress={() => setAccessMenuOpen(false)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Close Protected access choices"
+                        />
+                        <View
+                          accessibilityViewIsModal
+                          accessibilityLabel="Protected access choices"
+                          style={[
+                            styles.sheet,
+                            {
+                              backgroundColor: theme.surface,
+                              borderTopColor: theme.border,
+                              paddingBottom: insets.bottom + Spacing.three,
+                            },
+                          ]}>
+                          <ThemedText style={styles.rowTitle}>
+                            Protected access
+                          </ThemedText>
+                          {options.map((option) => {
+                            const selected =
+                              vault.protectedAccess === option.value;
+                            return (
+                              <Pressable
+                                key={option.value}
+                                onPress={() => {
+                                  void vault.setProtectedAccess(option.value);
+                                  setAccessMenuOpen(false);
+                                }}
+                                accessibilityRole="radio"
+                                accessibilityState={{ selected }}
+                                accessibilityLabel={`${option.label}. ${option.sub}`}
+                                style={({ pressed }) => [
+                                  styles.sheetOption,
+                                  pressed && styles.pressed,
+                                ]}>
+                                <View style={styles.cardText}>
+                                  <ThemedText type="smallBold">
+                                    {option.label}
+                                  </ThemedText>
+                                  <ThemedText
+                                    type="small"
+                                    themeColor="textSecondary">
+                                    {option.sub}
+                                  </ThemedText>
+                                </View>
+                                {selected ? (
+                                  <ThemedText
+                                    type="subtitle"
+                                    style={{ color: theme.primary }}>
+                                    ✓
+                                  </ThemedText>
+                                ) : null}
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    </Modal>
+                  </>
+                );
+              })()}
               <Pressable
                 onPress={() =>
                   router.navigate({ pathname: '/', params: { protected: '1' } })
@@ -1051,4 +1136,29 @@ const styles = StyleSheet.create({
   },
   linkRowDivider: { borderBottomWidth: 1, paddingBottom: 10, marginBottom: 4 },
   pressed: { opacity: 0.75 },
+  dropdown: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 10,
+  },
+  dropdownChevron: { transform: [{ rotate: '90deg' }] },
+  sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  sheetOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
 });
