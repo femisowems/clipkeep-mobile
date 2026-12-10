@@ -29,12 +29,16 @@ export function SensitiveRoom({
   onOpen,
   onMutate,
   onUnlocked,
+  showHeader = true,
 }: {
   clips: LocalClip[];
   onBack: () => void;
   onOpen: (clip: LocalClip) => void;
   onMutate: (clip: LocalClip, patch: ClipPatch) => Promise<LocalClip | null>;
   onUnlocked?: () => Promise<void>;
+  /** False inside the Protected drawer, which provides the
+   *  shared header, room tabs, and Close control. */
+  showHeader?: boolean;
 }) {
   const vault = useVault();
   const [note, setNote] = useState<string | null>(null);
@@ -69,7 +73,7 @@ export function SensitiveRoom({
 
   return (
     <View style={styles.wrap}>
-      <RoomHeader title="Sensitive" onBack={onBack} />
+      {showHeader ? <RoomHeader title="Sensitive" onBack={onBack} /> : null}
       {vault.status !== 'unlocked' ? (
         <VaultGate
           roomName="The Sensitive room"

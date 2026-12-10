@@ -27,6 +27,7 @@ export function PrivateRoom({
   onOpen,
   onActions,
   onUnlocked,
+  showHeader = true,
 }: {
   clips: LocalClip[];
   tokens: TokenProvider;
@@ -34,11 +35,14 @@ export function PrivateRoom({
   onOpen: (clip: LocalClip) => void;
   onActions: (clip: LocalClip) => void;
   onUnlocked?: () => Promise<void>;
+  /** False inside the Protected drawer, which provides the
+   *  shared header, room tabs, and Close control. */
+  showHeader?: boolean;
 }) {
   const vault = useVault();
   return (
     <View style={styles.wrap}>
-      <RoomHeader title="Private" onBack={onBack} />
+      {showHeader ? <RoomHeader title="Private" onBack={onBack} /> : null}
       {vault.status !== 'unlocked' ? (
         <VaultGate
           roomName="The Private vault"

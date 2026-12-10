@@ -26,6 +26,10 @@ export const PREF_HISTORY_LIMIT_KEY = 'prefHistoryLimit';
  *  after the first successful arm (Variation D, Dec 10,
  *  2026); the chevrons on the button itself stay. */
 export const PREF_SWIPE_PRIVATE_HINT_SEEN_KEY = 'prefSwipePrivateHintSeen';
+/** The Protected edge-tab nudge retires after the drawer is
+ *  first opened (Variation B, Dec 10, 2026); the tab itself
+ *  stays as the standing affordance. */
+export const PREF_PROTECTED_DRAWER_HINT_SEEN_KEY = 'prefProtectedDrawerHintSeen';
 
 /** The Protected rooms (Dec 10, 2026): a clip's room is a
  *  store column, never a payload field — the same discipline
@@ -286,6 +290,7 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_SKIP_DUPLICATES_KEY}', '${PREF_SECRETS_LOCAL_ONLY_KEY}',
        '${PREF_EXCLUDE_CREDENTIALS_KEY}', '${PREF_HISTORY_LIMIT_KEY}',
        '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
+       '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}'
      );`,
   );
@@ -861,4 +866,14 @@ export function getSwipePrivateHintSeen(): Promise<boolean> {
 
 export function setSwipePrivateHintSeen(seen: boolean): Promise<void> {
   return setPrefBool(PREF_SWIPE_PRIVATE_HINT_SEEN_KEY, seen);
+}
+
+/** Protected drawer hint: the edge tab nudges until the
+ *  drawer is first opened, then stays still for good. */
+export function getProtectedDrawerHintSeen(): Promise<boolean> {
+  return getPrefBool(PREF_PROTECTED_DRAWER_HINT_SEEN_KEY, false);
+}
+
+export function setProtectedDrawerHintSeen(seen: boolean): Promise<void> {
+  return setPrefBool(PREF_PROTECTED_DRAWER_HINT_SEEN_KEY, seen);
 }
