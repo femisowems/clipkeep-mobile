@@ -38,6 +38,12 @@ export const PREF_PROTECTED_DRAWER_HINT_SEEN_KEY = 'prefProtectedDrawerHintSeen'
  *  method stays reachable. Defaults to fingerprint. */
 export const PREF_DEFAULT_UNLOCK_KEY = 'prefDefaultUnlock';
 export type DefaultUnlock = 'fingerprint' | 'pin';
+/** Summary-card style on the Gallery (Dec 10, 2026, at
+ *  Femi's request): 'coloured' is the shipped solid-fill
+ *  cards; 'transparent' drops the fill and carries the
+ *  card colour in the count and border instead. */
+export const PREF_SUMMARY_CARD_STYLE_KEY = 'prefSummaryCardStyle';
+export type SummaryCardStyle = 'coloured' | 'transparent';
 
 /** The Protected rooms (Dec 10, 2026): a clip's room is a
  *  store column, never a payload field — the same discipline
@@ -307,6 +313,7 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
        '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
        '${PREF_DEFAULT_UNLOCK_KEY}',
+       '${PREF_SUMMARY_CARD_STYLE_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}',
        '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}'
      );`,
@@ -917,4 +924,20 @@ export async function getDefaultUnlock(): Promise<DefaultUnlock> {
 
 export async function setDefaultUnlock(choice: DefaultUnlock): Promise<void> {
   await setMeta(PREF_DEFAULT_UNLOCK_KEY, choice);
+}
+
+/** Summary-card style choice for the Gallery. Coloured
+ *  unless the user picked transparent in Settings — an
+ *  unset or unrecognised value means coloured. */
+export async function getSummaryCardStyle(): Promise<SummaryCardStyle> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    PREF_SUMMARY_CARD_STYLE_KEY,
+  );
+  return row?.value === 'transparent' ? 'transparent' : 'coloured';
+}
+
+export async function setSummaryCardStyle(style: SummaryCardStyle): Promise<void> {
+  await setMeta(PREF_SUMMARY_CARD_STYLE_KEY, style);
 }

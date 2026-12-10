@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useShareIntent } from 'expo-share-intent';
 
@@ -55,6 +55,7 @@ import {
   getClipRoom,
   getHistoryLimit,
   getProtectedDrawerHintSeen,
+  getSummaryCardStyle,
   getSyncEnabled,
   getWifiOnlySync,
   listBoards,
@@ -65,6 +66,7 @@ import {
   setProtectedDrawerHintSeen,
   type BoardCount,
   type ClipRoom,
+  type SummaryCardStyle,
 } from '@/lib/db';
 import { relativeTime } from '@/lib/format';
 import { subscribeConnectionChanges } from '@/lib/network';
@@ -226,6 +228,11 @@ export default function GalleryScreen() {
   // Settings state the Gallery reflects: the Sync master
   // toggle (the pill gains its "Sync off" state).
   const [syncOff, setSyncOff] = useState(false);
+  // Settings → Appearance: summary cards coloured (solid
+  // fills, the shipped look) or transparent (colour carried
+  // by count + border). Re-read on focus below so a change
+  // in Settings applies the moment the Gallery returns.
+  const [cardStyle, setCardStyle] = useState<SummaryCardStyle>('coloured');
   // The clip that just landed (capture or share) — its tile
   // plays the Design C flash. Cleared by the tile when the
   // animation ends, with a timeout backstop below.
@@ -261,6 +268,7 @@ export default function GalleryScreen() {
       privates,
       sensitiveTotal,
       privateTotal,
+      summaryCardStyle,
     ] = await Promise.all([
       listClips(),
       listBoards(),
@@ -273,6 +281,7 @@ export default function GalleryScreen() {
       listRoomClips('private'),
       countRoomClips('sensitive'),
       countRoomClips('private'),
+      getSummaryCardStyle(),
     ]);
     const known = new Set(boardCounts.map((b) => b.name));
     const merged = [
@@ -288,7 +297,22 @@ export default function GalleryScreen() {
     setPrivateClips(privates);
     setSensitiveCount(sensitiveTotal);
     setPrivateCount(privateTotal);
+    setCardStyle(summaryCardStyle);
   }, []);
+
+  // Appearance applies immediately: returning to the Gallery
+  // from Settings re-reads the summary-card style.
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      void getSummaryCardStyle().then((style) => {
+        if (!cancelled) setCardStyle(style);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, []),
+  );
 
   // Screenshot / screen-recording block while the Protected
   // drawer is open — or even partly pulled in, when room
@@ -934,6 +958,7 @@ export default function GalleryScreen() {
           <View style={styles.cards}>
             <SummaryCard
               color={CARD_ALL}
+              transparent={cardStyle === 'transparent'}
               count={clips.length}
               label="All clips"
               active={view === 'grid' && !board && !pinnedOnly && !snippetsOnly}
@@ -946,6 +971,7 @@ export default function GalleryScreen() {
             />
             <SummaryCard
               color={CARD_PINNED}
+              transparent={cardStyle === 'transparent'}
               count={pinnedCount}
               label="Pinned"
               active={view === 'grid' && pinnedOnly}
@@ -958,6 +984,7 @@ export default function GalleryScreen() {
             />
             <SummaryCard
               color={CARD_BOARDS}
+              transparent={cardStyle === 'transparent'}
               count={boards.length}
               label="Boards"
               active={view === 'boards'}
@@ -965,6 +992,7 @@ export default function GalleryScreen() {
             />
             <SummaryCard
               color={CARD_SNIPPETS}
+              transparent={cardStyle === 'transparent'}
               count={snippetCount}
               label="Snippets"
               active={view === 'grid' && snippetsOnly}
@@ -1279,20 +1307,54 @@ function SummaryCard({
   count,
   label,
   active,
+  transparent,
   onPress,
 }: {
   color: string;
   count: number;
   label: string;
   active: boolean;
+  transparent: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
+  // Transparent (Settings → Appearance): no solid fill — the
+  // card colour moves to the count and a hairline border, the
+  // label takes the secondary text colour (the card colours
+  // don't all hold label-size contrast on both backgrounds),
+  // and the active card gains a tinted fill of its own colour
+  // plus a full-strength border, so the active filter reads
+  // at a glance in either treatment.
   return (
-    <Pressable onPress={onPress} style={styles.cardPressable}>
-      <View style={[styles.card, { backgroundColor: color }, active && styles.cardActive]}>
-        <ThemedText style={[styles.cardCount, { color: theme.onPrimary }]}>{count}</ThemedText>
-        <ThemedText style={[styles.cardLabel, { color: theme.onPrimary }]}>{label}</ThemedText>
+    <Pressable
+      onPress={onPress}
+      style={styles.cardPressable}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${count}`}
+      accessibilityState={{ selected: active }}>
+      <View
+        style={[
+          styles.card,
+          transparent
+            ? {
+                backgroundColor: active ? `${color}26` : 'transparent',
+                borderWidth: active ? 2 : 1,
+                borderColor: color,
+              }
+            : { backgroundColor: color },
+          !transparent && active && styles.cardActive,
+        ]}>
+        <ThemedText
+          style={[styles.cardCount, { color: transparent ? color : theme.onPrimary }]}>
+          {count}
+        </ThemedText>
+        <ThemedText
+          style={[
+            styles.cardLabel,
+            { color: transparent ? theme.textSecondary : theme.onPrimary },
+          ]}>
+          {label}
+        </ThemedText>
       </View>
     </Pressable>
   );
