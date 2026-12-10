@@ -229,10 +229,19 @@ export function ClipActions({
                   <ActionRow
                     icon={{ ios: 'lock.open', android: 'lock_open', web: 'lock_open' }}
                     label="Remove from Private"
+                    detail={
+                      (clip.kind === 'video' || clip.kind === 'document') && clip.rev > 0
+                        ? 'Deletes the Private copy on your other devices'
+                        : undefined
+                    }
                     tint={theme.primary}
                     onPress={async () => {
                       await onMutate(clip, { room: null });
-                      onFeedback?.('Back in your open history');
+                      onFeedback?.(
+                        (clip.kind === 'video' || clip.kind === 'document') && clip.rev > 0
+                          ? 'Back in your open history — Private copy removed from your other devices'
+                          : 'Back in your open history',
+                      );
                       onClose();
                     }}
                   />

@@ -65,12 +65,17 @@ ever enter the sync stream.
   into a dedicated protected store and shows a gated Protected view
   (text readable + copyable behind the gate; image display is the one
   deliberate leftover there).
-- Private **videos**: the clip can be marked Private and is gated
-  locally, but video bytes do not sync in this pass — `VideoClip` is not
-  a sync record on any client yet.
-- Private **documents**: same shape — a shared document can be marked
-  Private and is gated locally, but its bytes do not sync in this
-  pass; `DocumentClip` is not a sync record on any client yet.
+- Private **videos and documents** sync encrypted (Dec 10, 2026,
+  Femi's "Full Private sync" call): wire kind `file` with the true
+  kind inside the sealed content, bytes as a chunk-sealed `bin` blob
+  (4 MiB chunks, streamed seal/upload/download/open in bounded
+  memory, both digests verified), 200 MB plaintext cap, Wi-Fi-only
+  gate honoured for uploads and unlock downloads, existing Private
+  media migrates up on first sync. Open-grid videos/documents stay
+  phone-only. Until the presign route speaks `bin`, media rows defer
+  (capability probe) — protected image sync is unaffected. Deleting a
+  Private clip tombstones the record; the sealed S3 object is not
+  garbage-collected, and the UI copy says so.
 - Mac-originated detected secrets keep their existing local-only
   behaviour; they are not rerouted into protected sync in this pass.
 

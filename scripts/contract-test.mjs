@@ -82,10 +82,17 @@ function isClipRecord(c) {
     if (c.deleted) return false;
     if (p.blob !== undefined) {
       if (typeof p.blob !== 'object' || p.blob === null) return false;
-      if (!sameSet(Object.keys(p.blob), schema.protectedBlobKeys)) return false;
+      if (!Object.keys(p.blob).every((k) => schema.protectedBlobKeys.includes(k))) return false;
+      if (!schema.protectedBlobRequiredKeys.every((k) => k in p.blob)) return false;
       if (!/^[a-f0-9]{64}$/.test(p.blob.sha256)) return false;
       if (typeof p.blob.ext !== 'string' || typeof p.blob.size !== 'number') return false;
       if (Buffer.from(p.blob.nonce, 'base64').length !== 12) return false;
+      if (p.blob.chunkSize !== undefined &&
+          (!Number.isInteger(p.blob.chunkSize) || p.blob.chunkSize <= 0)) return false;
+      // A Private-media blob is always ext 'bin' + chunked;
+      // the true name/extension never reach the wire.
+      if (p.blob.ext === schema.privateMedia.blobExt && p.blob.chunkSize === undefined) return false;
+      if (p.blob.size > schema.privateMedia.maxCiphertextBytes) return false;
     }
   }
   // No keys beyond the contract, ever.
@@ -105,6 +112,16 @@ check(
 check(
   'fixtures include a protected record with a sealed blob',
   fixtures.some((f) => f.protected?.blob !== undefined),
+);
+check(
+  'fixtures include Private-media records (kind file, bin chunked blob)',
+  fixtures.filter(
+    (f) => f.kind === schema.privateMedia.wireKind && f.protected?.blob?.ext === 'bin',
+  ).length >= 2,
+);
+check(
+  'a kind video record is rejected (closed kind set — media rides as file)',
+  !isClipRecord({ ...fixtures[0], kind: 'video' }),
 );
 check(
   'a protected record with plaintext content keys is rejected',
@@ -153,6 +170,12 @@ check(
   storedBlock.includes('extends ClipRecord') &&
     schema.storedExtraKeys.every((k) => new RegExp(`^\\s{2}${k}:`, 'm').test(storedBlock)),
 );
+
+const contentKeys = interfaceKeys(types, 'ProtectedContent');
+check('types.ts ProtectedContent keys == contract keys',
+  contentKeys !== null && sameSet(contentKeys, schema.protectedContentKeys),
+  contentKeys ? `types: ${contentKeys.join(',')}` : 'interface not found');
+check('types.ts blob descriptor carries optional chunkSize', /chunkSize\?: number/.test(types));
 
 console.log('push serializer vs contract');
 const api = readFileSync(join(root, 'src/lib/api.ts'), 'utf8');
@@ -212,6 +235,74 @@ try {
   wrongKeyRejected = true;
 }
 check('a wrong key cannot open an envelope (GCM tag)', wrongKeyRejected);
+
+console.log('private media chunked blob vector');
+const mediaVector = schema.privateMedia.vector;
+function chunkNonce(base, index) {
+  const nonce = new Uint8Array(base);
+  const view = new DataView(nonce.buffer, nonce.byteOffset, nonce.byteLength);
+  view.setUint32(8, (view.getUint32(8, false) ^ index) >>> 0, false);
+  return nonce;
+}
+{
+  const plain = utf8ToBytes(mediaVector.plaintextUtf8);
+  const baseNonce = Buffer.from(mediaVector.baseNonceBase64, 'base64');
+  const parts = [];
+  const chunks = Math.max(1, Math.ceil(plain.length / mediaVector.chunkSize));
+  for (let i = 0; i < chunks; i += 1) {
+    parts.push(
+      Buffer.from(
+        gcm(vectorKey, chunkNonce(baseNonce, i)).encrypt(
+          plain.slice(i * mediaVector.chunkSize, (i + 1) * mediaVector.chunkSize),
+        ),
+      ),
+    );
+  }
+  const cipher = Buffer.concat(parts);
+  check('chunked sealing reproduces the pinned ciphertext',
+    cipher.toString('hex') === mediaVector.ciphertextHex);
+  check('ciphertext sha256 is the blob address',
+    bytesToHex(sha256(cipher)) === mediaVector.ciphertextSha256);
+  check('plaintext sha256 matches the sealed-content digest',
+    bytesToHex(sha256(plain)) === mediaVector.plaintextSha256);
+  // And back: chunkwise opening with tag verification.
+  const openedParts = [];
+  let offset = 0;
+  for (let i = 0; i < chunks; i += 1) {
+    const plainLength = Math.min(mediaVector.chunkSize, plain.length - i * mediaVector.chunkSize);
+    openedParts.push(
+      Buffer.from(
+        gcm(vectorKey, chunkNonce(baseNonce, i)).decrypt(
+          cipher.subarray(offset, offset + plainLength + 16),
+        ),
+      ),
+    );
+    offset += plainLength + 16;
+  }
+  check('chunked opening reproduces the plaintext',
+    Buffer.concat(openedParts).toString('utf8') === mediaVector.plaintextUtf8);
+}
+for (const fixture of fixtures.filter((f) => f.protected?.blob?.ext === 'bin')) {
+  const content = JSON.parse(
+    new TextDecoder().decode(
+      gcm(vectorKey, Buffer.from(fixture.protected.nonce, 'base64')).decrypt(
+        Buffer.from(fixture.protected.ct, 'base64'),
+      ),
+    ),
+  );
+  const media = content.video ?? content.document;
+  const label = content.video ? 'video' : 'document';
+  check(`private ${label} fixture seals exactly one true-kind key`,
+    (content.video === undefined) !== (content.document === undefined));
+  check(`private ${label} content keys are within the contract set`,
+    Object.keys(media).every((k) =>
+      (content.video ? schema.protectedVideoKeys : schema.protectedDocumentKeys).includes(k)));
+  check(`private ${label} blob size == plaintext + per-chunk tags`,
+    fixture.protected.blob.size ===
+      media.size + Math.ceil(media.size / fixture.protected.blob.chunkSize) * 16);
+  check(`private ${label} plaintext size within the sync limit`,
+    media.size <= schema.privateMedia.maxPlaintextBytes);
+}
 
 if (failures > 0) {
   console.log(`\n${failures} contract check(s) FAILED`);

@@ -132,6 +132,19 @@ function db(): Promise<SQLite.SQLiteDatabase> {
     await database.execAsync(
       "UPDATE clips SET room = 'sensitive' WHERE secret = 1 AND room IS NULL",
     );
+    // Private-media sync migration (Dec 10, 2026): Private
+    // video/document rows were phone-only and never pushed,
+    // so they sit at rev 0. Marking them dirty lets the
+    // encrypted push path pick them up — existing Private
+    // media begins syncing with no data loss and no user
+    // action. The rev = 0 guard makes this idempotent: once
+    // a clip has synced it is never re-dirtied by a launch.
+    // (A row whose push was rejected returns to rev 0 /
+    // dirty 0 and is retried on the next launch — the
+    // honest retry, not a silent drop.)
+    await database.execAsync(
+      "UPDATE clips SET dirty = 1 WHERE room = 'private' AND kind IN ('video', 'document') AND deleted = 0 AND rev = 0",
+    );
     return database;
   })();
   return dbPromise;
@@ -182,8 +195,47 @@ export async function setMetaValue(key: string, value: string): Promise<void> {
  *  the room: membership is part of the record's truth. */
 export async function applyPullPage(items: StoredClip[], nextSinceRev: number): Promise<void> {
   const database = await db();
+  // A tombstone for a clip whose bytes live on this phone
+  // (a materialized Private video/document) deletes the
+  // local file with the row's content — the delete already
+  // happened on another device; keeping the bytes would
+  // strand private media the user deleted. (The sealed
+  // cloud object is not garbage-collected by a tombstone;
+  // that is the backend's posture, stated in the UI copy.)
+  const skipIds = new Set<string>();
+  for (const clip of items) {
+    if (!clip.deleted) continue;
+    try {
+      const rows = await database.getAllAsync<{ payload: string; room: string | null }>(
+        'SELECT payload, room FROM clips WHERE id = ?',
+        clip.id,
+      );
+      if (rows.length === 0) continue;
+      const existing = JSON.parse(rows[0].payload) as LocalClip;
+      // Our own unprotect tombstone coming back on the pull:
+      // the clip lives on here as an open phone-only
+      // video/document at (or past) the tombstone's rev, so
+      // the tombstone must not delete the local copy. A
+      // NEWER tombstone (a real delete from another device)
+      // still applies below.
+      if (
+        (isVideoClip(existing) || isDocumentClip(existing)) &&
+        !existing.deleted &&
+        rows[0].room === null &&
+        existing.rev >= clip.rev
+      ) {
+        skipIds.add(clip.id);
+        continue;
+      }
+      if (isVideoClip(existing)) deleteLocalVideoFile(existing.video.file);
+      if (isDocumentClip(existing)) deleteLocalDocumentFile(existing.document.file);
+    } catch {
+      // Fail-soft: applying the page matters more.
+    }
+  }
   await database.withTransactionAsync(async () => {
     for (const clip of items) {
+      if (skipIds.has(clip.id)) continue;
       await database.runAsync(
         `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, room, secret)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -315,6 +367,26 @@ export async function wipeLocalStore(): Promise<void> {
   } catch {
     // Fail-soft: the wipe itself must still happen.
   }
+  // Sweep the media directories themselves: a sealed Private
+  // row (kind 'file' on the wire) can have materialized
+  // bytes on disk that no video/document row names, and
+  // sign-out drops the whole library either way.
+  try {
+    const { Directory, Paths } = await import('expo-file-system');
+    for (const name of ['clipkeep-videos', 'clipkeep-files']) {
+      const dir = new Directory(Paths.document, name);
+      if (!dir.exists) continue;
+      for (const entry of dir.list()) {
+        try {
+          entry.delete();
+        } catch {
+          // One stubborn file never blocks the wipe.
+        }
+      }
+    }
+  } catch {
+    // Fail-soft, as above.
+  }
   await database.execAsync(
     `DELETE FROM clips;
      DELETE FROM meta WHERE key NOT IN (
@@ -340,13 +412,11 @@ export async function wipeLocalStore(): Promise<void> {
  *  into a Protected room carries its room from the first row:
  *  the room column is set (and the legacy secret flag with it
  *  for sensitive rows, so the pre-rooms record of the flag
- *  stays truthful). A video clip also starts dirty, but the
- *  push queries exclude kind = 'video' outright — it is
- *  phone-only by kind, not by flag, and never enters the sync
- *  stream; a video can still be marked Private (room column),
- *  which moves it out of the open grid into the Vault. A
- *  document clip (kind = 'document') is phone-only the same
- *  way, for the same reason. */
+ *  stays truthful). A video/document clip also starts dirty:
+ *  in the open library the plaintext push query excludes its
+ *  kind outright (phone-only), while in the Private room the
+ *  encrypted push path seals it into a kind 'file' record
+ *  with chunk-sealed bytes. */
 export async function insertLocalClip(
   clip: LocalClip,
   options?: { secret?: boolean; room?: ClipRoom | null },
@@ -409,27 +479,46 @@ export async function countPendingPush(): Promise<number> {
 }
 
 /** Protected-room rows awaiting push — the encrypted path's
- *  input. Payloads come back exactly as stored: plaintext for
- *  locally-created/mutated rows (the push transform encrypts
- *  them), still-sealed wire form for pulled rows that picked
- *  up a local mutation (a delete — the transform passes those
- *  through as tombstones). Same tombstone rule as the plain
- *  path: a delete counts once the server knows the clip. */
-export async function listPendingProtectedPush(): Promise<{ clip: StoredClip; room: ClipRoom }[]> {
+ *  input, Private video/document rows included (they seal
+ *  into kind 'file' records; the plaintext path above still
+ *  excludes their kinds outright, so an open-grid video or
+ *  document never syncs). Payloads come back exactly as
+ *  stored: plaintext for locally-created/mutated rows (the
+ *  push transform encrypts them), still-sealed wire form
+ *  for pulled rows that picked up a local mutation (a
+ *  delete — the transform passes those through as
+ *  tombstones). Same tombstone rule as the plain path: a
+ *  delete counts once the server knows the clip. */
+export async function listPendingProtectedPush(): Promise<
+  { clip: LocalClip; room: ClipRoom | null }[]
+> {
   const database = await db();
-  const rows = await database.getAllAsync<{ payload: string; room: string }>(
-    "SELECT payload, room FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind NOT IN ('video', 'document') AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
+  const rows = await database.getAllAsync<{ payload: string; room: string | null }>(
+    // Room rows, plus one deliberate exception: a synced
+    // Private video/document moved back to the open library
+    // (room NULL, rev > 0, dirty). Open media never syncs,
+    // so the wire truth for the move is a tombstone for the
+    // sealed record — other devices drop their Private
+    // copy, this phone keeps its open one.
+    `SELECT payload, room FROM clips
+     WHERE dirty = 1 AND (deleted = 0 OR rev > 0)
+       AND (room IS NOT NULL
+            OR (kind IN ('video', 'document') AND rev > 0 AND payload LIKE '%"unprotectPending":true%'))
+     ORDER BY createdAt ASC`,
   );
   return rows.map((row) => ({
-    clip: JSON.parse(row.payload) as StoredClip,
-    room: row.room === 'private' ? 'private' : 'sensitive',
+    clip: JSON.parse(row.payload) as LocalClip,
+    room: row.room === 'private' || row.room === 'sensitive' ? row.room : null,
   }));
 }
 
 export async function countPendingProtectedPush(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind NOT IN ('video', 'document') AND (deleted = 0 OR rev > 0)",
+    `SELECT COUNT(*) AS n FROM clips
+     WHERE dirty = 1 AND (deleted = 0 OR rev > 0)
+       AND (room IS NOT NULL
+            OR (kind IN ('video', 'document') AND rev > 0 AND payload LIKE '%"unprotectPending":true%'))`,
   );
   return row?.n ?? 0;
 }
@@ -438,6 +527,23 @@ export async function countPendingProtectedPush(): Promise<number> {
  *  winning stored version (LWW loss), adopt it wholesale. */
 export async function markPushed(id: string, rev: number, current?: StoredClip): Promise<void> {
   const database = await db();
+  if (current?.deleted) {
+    // An LWW-winning tombstone deletes the local media bytes
+    // with the row's content, like a pulled tombstone does.
+    try {
+      const rows = await database.getAllAsync<PayloadRow>(
+        'SELECT payload FROM clips WHERE id = ?',
+        id,
+      );
+      if (rows.length > 0) {
+        const existing = JSON.parse(rows[0].payload) as LocalClip;
+        if (isVideoClip(existing)) deleteLocalVideoFile(existing.video.file);
+        if (isDocumentClip(existing)) deleteLocalDocumentFile(existing.document.file);
+      }
+    } catch {
+      // Fail-soft: recording the outcome matters more.
+    }
+  }
   if (current) {
     await database.runAsync(
       `UPDATE clips SET kind = ?, board = ?, pinned = ?, deleted = ?, createdAt = ?,
@@ -455,8 +561,12 @@ export async function markPushed(id: string, rev: number, current?: StoredClip):
   }
   const rows = await database.getAllAsync<PayloadRow>('SELECT payload FROM clips WHERE id = ?', id);
   if (rows.length === 0) return;
-  const clip = JSON.parse(rows[0].payload) as StoredClip;
+  const clip = JSON.parse(rows[0].payload) as LocalClip;
   clip.rev = rev;
+  // An accepted unprotect tombstone settles the debt; the
+  // clip lives on here as an open phone-only clip.
+  if (isVideoClip(clip)) delete clip.video.unprotectPending;
+  if (isDocumentClip(clip)) delete clip.document.unprotectPending;
   await database.runAsync(
     'UPDATE clips SET rev = ?, payload = ?, dirty = 0 WHERE id = ?',
     rev,
@@ -473,11 +583,11 @@ export async function markPushRejected(id: string): Promise<void> {
 }
 
 /** Replace a stored clip's payload in place (the image-digest
- *  migration rewrites image.sha256 / image.file). The columns
+ *  migration, materialization, the sealed-blob cache). The columns
  *  derived from the payload don't change in that pass, and the
  *  dirty/rev bookkeeping is untouched — the clip still owes
  *  the server a push. */
-export async function rewriteClipPayload(clip: StoredClip): Promise<void> {
+export async function rewriteClipPayload(clip: LocalClip): Promise<void> {
   const database = await db();
   await database.runAsync(
     'UPDATE clips SET payload = ? WHERE id = ?',
@@ -561,22 +671,34 @@ export async function mutateClip(
   clip.updatedAt = Math.floor(Date.now() / 1000);
   if (clip.deleted && isVideoClip(clip)) {
     // A video's bytes are its content and its storage cost:
-    // deleting the clip deletes the file, whichever delete
-    // path got here (detail, actions sheet, the history
-    // limit, Clear history). The row itself is dropped just
-    // below — a video is always rev 0, there is no server
-    // copy to tombstone for.
+    // deleting the clip deletes the local file, whichever
+    // delete path got here (detail, actions sheet, the
+    // history limit, Clear history). A never-synced video
+    // (rev 0) drops outright below; a synced Private video
+    // keeps a tombstone row so the delete propagates.
     deleteLocalVideoFile(clip.video.file);
   }
   if (clip.deleted && isDocumentClip(clip)) {
     // Same rule for a document: deleting the clip deletes
-    // its bytes, whichever delete path got here, and the
-    // row drops below — always rev 0, nothing to tombstone.
+    // its local bytes, whichever delete path got here; a
+    // synced Private document tombstones like any record.
     deleteLocalDocumentFile(clip.document.file);
   }
   if (clip.deleted && clip.rev === 0) {
     await database.runAsync('DELETE FROM clips WHERE id = ?', id);
     return null;
+  }
+  if (patch.room !== undefined && (isVideoClip(clip) || isDocumentClip(clip))) {
+    // Synced Private media moved to the open library owes
+    // the server a tombstone for its sealed record (open
+    // media never syncs); re-entering Private cancels the
+    // debt. The flag is payload-local, never on the wire.
+    const media = isVideoClip(clip) ? clip.video : clip.document;
+    if (patch.room === null && clip.rev > 0 && !clip.deleted) {
+      media.unprotectPending = true;
+    } else if (patch.room !== null) {
+      delete media.unprotectPending;
+    }
   }
   if (patch.room !== undefined) {
     // The room is a column, not a payload field: the payload
@@ -748,13 +870,13 @@ export async function clearAllHistory(): Promise<number> {
 /** Every live Protected-room row with its room — the
  *  materialization and vault-adoption passes' input. Payloads
  *  come back exactly as stored (plaintext or sealed). */
-export async function listAllRoomRows(): Promise<{ clip: StoredClip; room: ClipRoom }[]> {
+export async function listAllRoomRows(): Promise<{ clip: LocalClip; room: ClipRoom }[]> {
   const database = await db();
   const rows = await database.getAllAsync<{ payload: string; room: string }>(
     'SELECT payload, room FROM clips WHERE room IS NOT NULL AND deleted = 0 ORDER BY createdAt DESC',
   );
   return rows.map((row) => ({
-    clip: JSON.parse(row.payload) as StoredClip,
+    clip: JSON.parse(row.payload) as LocalClip,
     room: row.room === 'private' ? 'private' : 'sensitive',
   }));
 }

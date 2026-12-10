@@ -551,9 +551,10 @@ function videoExtFor(shared: SharedVideoFile): string | null {
 /** A share-sheet video (video clips v1): the bytes are copied
  *  into the app's videos directory under the clip's own id —
  *  the shared cache file is the plugin's to clean up, and the
- *  shared name is display text, not a path. Phone-only: the
- *  record is a VideoClip, a shape the sync stream never sees,
- *  and the push queries exclude its kind outright. The gates
+ *  shared name is display text, not a path. The record is a
+ *  VideoClip: phone-only in the open library (the plaintext
+ *  push query excludes its kind outright), sealed-syncing
+ *  from the Private room. The gates
  *  mirror the other capture paths — the size cap first (with
  *  a note, never silence), skip-duplicates against the newest
  *  clip, the history limit after the save. Secret detection
@@ -609,7 +610,18 @@ export async function captureSharedVideo(
       schema: 1,
       id,
       kind: 'video',
-      video: { file: storedName, name, size, durationMs: durationMs ?? undefined },
+      video: {
+        file: storedName,
+        name,
+        size,
+        durationMs: durationMs ?? undefined,
+        // The validated container type, carried into the
+        // sealed content when this clip syncs from Private.
+        mimeType:
+          shared.mimeType && VIDEO_EXT_BY_MIME[shared.mimeType.toLowerCase()]
+            ? shared.mimeType.toLowerCase()
+            : undefined,
+      },
       createdAt: now,
       updatedAt: now,
       pinned: false,
@@ -621,9 +633,8 @@ export async function captureSharedVideo(
     };
     // A video marked private is born into the Private room:
     // the room column moves it out of the open grid into the
-    // Vault. Its bytes stay phone-only this pass (video clips
-    // are not sync records) — the room marks the intent and
-    // the gate; only the bytes don't travel yet.
+    // Vault, and the encrypted push path syncs its bytes
+    // sealed (open-grid videos stay phone-only).
     const room: ClipRoom | null = options?.protect || options?.privateRoom ? 'private' : null;
     // Smart Boards: an open-grid video takes the board its
     // source names, same as any clip (a video record carries
@@ -658,10 +669,9 @@ export interface SharedDocumentFile {
  *  Dec 10, 2026): the bytes are copied into the app's
  *  documents directory under the clip's own id — the
  *  shared cache file is the plugin's to clean up, and the
- *  shared name is display text, not a path. Phone-only,
- *  exactly like video: the record is a DocumentClip, a
- *  shape the sync stream never sees, and the push queries
- *  exclude its kind outright. Intake validates against
+ *  shared name is display text, not a path. Exactly like
+ *  video: phone-only in the open library, sealed-syncing
+ *  from the Private room. Intake validates against
  *  the curated type table again (registration gates the
  *  share sheet; this gates the store), then the size cap,
  *  skip-duplicates against the newest clip, and the
@@ -737,9 +747,8 @@ export async function captureSharedDocument(
     };
     // A document marked private is born into the Private
     // room, like a video: the room column moves it out of
-    // the open grid into the Vault, and its bytes stay
-    // phone-only — the room marks the intent and the gate;
-    // only the bytes don't travel yet.
+    // the open grid into the Vault, and the encrypted push
+    // path syncs its bytes sealed.
     const room: ClipRoom | null = options?.protect || options?.privateRoom ? 'private' : null;
     // Smart Boards: an open-grid document takes the board
     // its source names, same rule as video (no source

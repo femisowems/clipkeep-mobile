@@ -114,5 +114,67 @@
     "pinned": false, "board": null,
     "origin": { "deviceId": "device-phone-1", "platform": "android" },
     "deleted": true
+  },
+  {
+    "schema": 1,
+    "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "kind": "file",
+    "sourceApp": "Photos",
+    "sourceId": null,
+    "createdAt": 1765001500,
+    "updatedAt": 1765001500,
+    "pinned": false,
+    "board": null,
+    "origin": {
+      "deviceId": "device-phone-1",
+      "platform": "android"
+    },
+    "deleted": false,
+    "protected": {
+      "v": 1,
+      "room": "private",
+      "kdfSalt": "BwcHBwcHBwcHBwcHBwcHBw==",
+      "iter": 1000,
+      "nonce": "CwsLCwsLCwsLCwsL",
+      "ct": "FnunDjesc/sI66mPvtsp1RG9r5VLLb+QjCXxzM5ahW7zh2DskjhZu2A9avcsIdXladAuEovZekcxoQ3d+p2Yq7BK/EEM2vD5Lc15tOIrnmxXlXwLhT1e3ynxOGF6n1Daup2pa1KVeY+q6wH2V+rtuw7R6Kj0mUUh7UV54Yb+Ivl0lpOjfxVL6jUi8gPISK7tofQ7CYHjhZUEuBMoJqm8YPy5ZX9HjFbIjHkxhI3VZyO6U2hHEAJHNfg71almfS+DHy7RjrmOq3ueTulI5sL3SnGew1U2HkRUINbxBGsgmljGyCdZVnRhv+VIh7pzf1xu7UnKsdrP86sJxyucykcZUq4=",
+      "blob": {
+        "sha256": "a6b266c733669ef1bee2bb9d31329c25f2eec46241d0b71a160fdea57056ed62",
+        "ext": "bin",
+        "size": 68,
+        "nonce": "CgoKCgoKCgoKCgoK",
+        "chunkSize": 8
+      }
+    }
+  },
+  {
+    "schema": 1,
+    "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "kind": "file",
+    "sourceApp": "Photos",
+    "sourceId": null,
+    "createdAt": 1765001600,
+    "updatedAt": 1765001600,
+    "pinned": false,
+    "board": null,
+    "origin": {
+      "deviceId": "device-phone-1",
+      "platform": "android"
+    },
+    "deleted": false,
+    "protected": {
+      "v": 1,
+      "room": "private",
+      "kdfSalt": "BwcHBwcHBwcHBwcHBwcHBw==",
+      "iter": 1000,
+      "nonce": "DQ0NDQ0NDQ0NDQ0N",
+      "ct": "sOelGG2f9i+B3ikuh57ASUnQQsuNuUQTAHkT4l0PfDXlS38IlBnLpv1+pedhanA1jQWgJac3ggdU4L4rZKclsR6PQFdFsF6lYWSKMsDHMO4kGz/63dDfcRl1vJFayF7meew1DfhYHTmBNW7M0C7VB8ekFwyhCKJML5ifdQvlxtRmFsK6HMw+9Oht1yWbUi0x2/WSjiCHeGN+4ZAwpfGwKxrzQl4kj5OSiFkjcm+sz12OGvg8VYg31JlmilzckjaXpcr23d2hGfDew4uaWdu1wS95PUIOwy624A==",
+      "blob": {
+        "sha256": "f6a81fd2545072eeb8f908f269fdae8f361f2d3630fed6febf44b998a009cada",
+        "ext": "bin",
+        "size": 71,
+        "nonce": "DAwMDAwMDAwMDAwM",
+        "chunkSize": 8
+      }
+    }
   }
 ]

@@ -64,7 +64,7 @@ interface CaptureContextValue {
    *  or a picker cancellation leaves it armed, as does
    *  closing the sheet without adding. `localOnlyLabel`
    *  ('videos' / 'documents') keeps the note honest for
-   *  kinds that never sync. Returns the result so the
+   *  kinds that sync only from the Private room. Returns the result so the
    *  sheet can close on a save and explain anything else
    *  inline. */
   addManual: (
@@ -211,10 +211,6 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
                 ? 'Saved to your Sensitive room — synced encrypted ✓'
                 : 'Saved to your Sensitive room — will sync encrypted.',
             );
-          } else if (result.room === 'private' && localOnly) {
-            setNote(
-              `Saved privately to your Vault — on this phone only; ${localOnly} don't sync.`,
-            );
           } else if (result.room === 'private') {
             setNote(
               ok
@@ -222,7 +218,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
                 : 'Saved privately to your Vault.',
             );
           } else if (localOnly) {
-            setNote(`Saved on this phone — ${localOnly} don't sync.`);
+            setNote(`Saved on this phone — ${localOnly} sync only from the Private vault.`);
           } else {
             setNote(
               ok ? 'Saved and synced ✓' : 'Saved on this phone — will sync when you reconnect.',

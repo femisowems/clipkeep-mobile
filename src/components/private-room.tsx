@@ -78,9 +78,10 @@ export function PrivateRoom({
           ListFooterComponent={
             clips.length > 0 ? (
               <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
-                Private clips sync encrypted under your vault key. Video and document bytes
-                stay on this phone for now — the clip and its privacy travel, the file itself
-                doesn’t yet.
+                Private clips — including videos and documents up to 200 MB — sync encrypted
+                under your vault key. Large files may take a while, and wait for Wi-Fi when
+                Wi-Fi-only sync is on. Deleting a clip removes it from your devices; the
+                encrypted cloud copy isn’t erased right away.
               </ThemedText>
             ) : undefined
           }

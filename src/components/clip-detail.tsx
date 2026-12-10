@@ -501,11 +501,7 @@ export function ClipDetail({
               {room === 'private' ? (
                 <MetaRow
                   label="Private"
-                  value={
-                    isLocalOnlyClip(clip)
-                      ? 'In the Private vault — on this phone only'
-                      : 'In the Private vault — syncs encrypted'
-                  }
+                  value="In the Private vault — syncs encrypted"
                 />
               ) : null}
               {isVideoClip(clip) ? (
@@ -514,14 +510,28 @@ export function ClipDetail({
                   {clip.video.durationMs ? (
                     <MetaRow label="Duration" value={formatDuration(clip.video.durationMs)} />
                   ) : null}
-                  <MetaRow label="Storage" value="On this phone only — videos don't sync" />
+                  <MetaRow
+                    label="Storage"
+                    value={
+                      room === 'private'
+                        ? 'Private vault — syncs encrypted, up to 200 MB'
+                        : 'On this phone only — videos sync from the Private vault'
+                    }
+                  />
                 </>
               ) : null}
               {isDocumentClip(clip) ? (
                 <>
                   <MetaRow label="Type" value={documentTypeLabel(clip)} />
                   <MetaRow label="Size" value={formatBytes(clip.document.size)} />
-                  <MetaRow label="Storage" value="On this phone only — documents don't sync" />
+                  <MetaRow
+                    label="Storage"
+                    value={
+                      room === 'private'
+                        ? 'Private vault — syncs encrypted, up to 200 MB'
+                        : 'On this phone only — documents sync from the Private vault'
+                    }
+                  />
                 </>
               ) : null}
               {clip.kind === 'link' && clip.text ? (
