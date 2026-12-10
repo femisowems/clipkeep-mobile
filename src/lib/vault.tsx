@@ -109,6 +109,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [biometricsAvailable, setBiometricsAvailable] = useState(false);
   const [pinLockedUntil, setPinLockedUntil] = useState(0);
   const [pinLockoutSecondsLeft, setPinLockoutSecondsLeft] = useState(0);
+  const [prevPinLockedUntil, setPrevPinLockedUntil] = useState(0);
   const deadlineRef = useRef(0);
 
   const lock = useCallback(() => {
@@ -184,15 +185,25 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [status, lock]);
 
   // PIN lockout countdown (throttling after wrong attempts).
+  // The initial value is set by render-time adjustment when
+  // the deadline changes — a synchronous setState in the
+  // effect trips the hooks lint (same pattern as #66).
+  if (prevPinLockedUntil !== pinLockedUntil) {
+    setPrevPinLockedUntil(pinLockedUntil);
+    setPinLockoutSecondsLeft(
+      Math.max(0, Math.ceil((pinLockedUntil - Date.now()) / 1000)),
+    );
+  }
   useEffect(() => {
-    if (pinLockedUntil <= Date.now()) {
-      setPinLockoutSecondsLeft(0);
-      return;
-    }
-    const tick = () =>
-      setPinLockoutSecondsLeft(Math.max(0, Math.ceil((pinLockedUntil - Date.now()) / 1000)));
-    tick();
-    const timer = setInterval(tick, 500);
+    if (pinLockedUntil <= Date.now()) return;
+    const timer = setInterval(() => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((pinLockedUntil - Date.now()) / 1000),
+      );
+      setPinLockoutSecondsLeft(remaining);
+      if (remaining <= 0) clearInterval(timer);
+    }, 500);
     return () => clearInterval(timer);
   }, [pinLockedUntil]);
 
