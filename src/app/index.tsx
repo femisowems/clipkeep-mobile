@@ -800,32 +800,6 @@ export default function GalleryScreen() {
                 />
               </Pressable>
               <ThemedText style={styles.boardsTitle}>Boards</ThemedText>
-              <Pressable
-                onPress={tapSync}
-                style={[
-                  styles.pill,
-                  { backgroundColor: theme.pillBg, borderColor: theme.pillBorder },
-                ]}>
-                <View
-                  style={[
-                    styles.pillDot,
-                    {
-                      backgroundColor: syncOff
-                        ? theme.textSecondary
-                        : pendingCount > 0
-                          ? theme.snippet
-                          : theme.pillDot,
-                    },
-                  ]}
-                />
-                <ThemedText style={[styles.pillText, { color: theme.pillText }]}>
-                  {syncOff
-                    ? 'Sync off'
-                    : pendingCount > 0
-                      ? `${pendingCount} to sync`
-                      : 'Synced · AWS'}
-                </ThemedText>
-              </Pressable>
             </View>
             <ThemedText style={[styles.sectionLabel, { color: theme.textSecondary }]}>
               YOUR BOARDS
