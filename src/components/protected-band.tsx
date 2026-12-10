@@ -41,6 +41,11 @@ export function ProtectedStrip({
   ) => (
     <Pressable
       onPress={() => onOpen(room)}
+      // Generous hit area (Session 14, step 14: "can't
+      // click the small icon"): the segment stretches the
+      // strip's full height and grows into the dead space
+      // around it, with hitSlop beyond that.
+      hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
       accessibilityRole="button"
       accessibilityLabel={`Open ${label} room, ${count} ${count === 1 ? 'clip' : 'clips'}${
         locked ? ', locked' : `, auto-locks in ${vault.secondsLeft} seconds`
@@ -133,24 +138,31 @@ const styles = StyleSheet.create({
   },
   strip: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    alignItems: 'stretch',
+    gap: 2,
     borderWidth: 1,
     borderRadius: 16,
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     minHeight: 52,
   },
   segment: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 10,
+    // Full-height, wide tap target without growing the
+    // strip: segments share the row's free space instead
+    // of hugging their labels.
+    flexGrow: 1,
     flexShrink: 1,
+    minHeight: 48,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+    borderRadius: 12,
   },
   segmentLabel: { fontSize: 13, fontWeight: '700', flexShrink: 1 },
   segmentCount: { fontSize: 13.5, fontWeight: '800', flexShrink: 0 },
-  dot: { fontSize: 14, fontWeight: '800', flexShrink: 0 },
-  spacer: { flex: 1, minWidth: 0 },
+  dot: { fontSize: 14, fontWeight: '800', flexShrink: 0, alignSelf: 'center' },
+  spacer: { minWidth: 0 },
   // Compact countdown (timer icon + "55s"): the full
   // "Auto-locks in 55s" ran off the right edge. It yields
   // space before the room labels do (higher flexShrink);
@@ -158,11 +170,12 @@ const styles = StyleSheet.create({
   countdown: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'center',
     gap: 3,
     flexShrink: 2,
     minWidth: 0,
   },
   countdownText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
-  countdownPlaceholder: { width: 42 },
-  pressed: { opacity: 0.65 },
+  countdownPlaceholder: { width: 42, alignSelf: 'center' },
+  pressed: { opacity: 0.65, backgroundColor: 'rgba(127,127,127,0.14)' },
 });

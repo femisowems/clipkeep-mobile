@@ -66,19 +66,19 @@ export type CaptureResult =
 
 /** A capture the user explicitly marked private ("Save
  *  privately" on the capture bar): the clip is born into a
- *  Protected room — media and files into Private, text into
- *  Sensitive (the protected text room). Detection still runs
- *  first: a credential under "Exclude passwords" is refused
- *  even when marked private. */
+ *  Private room — every kind, text included. This is
+ *  explicit user intent (the swipe-arm), so it wins over
+ *  secret detection and over "Exclude passwords": he asked
+ *  for the Vault, and the Vault is sealed the same way.
+ *  (Session 14, step 19: an armed save landed in Sensitive
+ *  because detection outranked the arm.) */
 export interface CaptureOptions {
   protect?: boolean;
   /** Manual adds from the armed bottom sheet (Manual Add
    *  Variation B, Dec 10, 2026): every kind lands in the
    *  Private room, text included — the sheet's banner
-   *  promises the Vault, so the clipboard path's
-   *  text-into-Sensitive routing does not apply here. A
-   *  detected secret still wins and goes to Sensitive (or
-   *  is refused under "Exclude passwords"). */
+   *  promises the Vault. Explicit intent wins over secret
+   *  detection and "Exclude passwords" alike. */
   privateRoom?: boolean;
 }
 
@@ -92,6 +92,18 @@ function roomForCapture(
 ): RoomRouting {
   const sensitiveOn = protectedRoomEnabled(rooms, 'sensitive');
   const privateOn = protectedRoomEnabled(rooms, 'private');
+  // Explicit arm first: swipe-armed Private is the user's
+  // stated intent and outranks auto-detection — a detected
+  // secret saved while armed lands in Private (no 24h
+  // expiry), not Sensitive. Only when Private itself is
+  // disabled does text fall back to Sensitive; media is
+  // refused rather than rerouted somewhere it cannot live.
+  if (options?.protect || options?.privateRoom) {
+    if (privateOn) return 'private';
+    const textKind =
+      record.kind === 'text' || record.kind === 'link' || record.kind === 'color';
+    return textKind && sensitiveOn ? 'sensitive' : 'refuse-private';
+  }
   // Detected secret: Sensitive is its home. With Sensitive
   // off it routes to Private if enabled (sealed the same,
   // without the 24h expiry); with both rooms off it is
@@ -101,19 +113,7 @@ function roomForCapture(
     if (sensitiveOn) return 'sensitive';
     return privateOn ? 'private' : 'refuse-secret';
   }
-  if (options?.privateRoom) {
-    if (privateOn) return 'private';
-    // Manual-add text can land in Sensitive; media cannot.
-    const textKind =
-      record.kind === 'text' || record.kind === 'link' || record.kind === 'color';
-    return textKind && sensitiveOn ? 'sensitive' : 'refuse-private';
-  }
-  if (!options?.protect) return null;
-  if (record.kind === 'image' || record.kind === 'file') {
-    return privateOn ? 'private' : 'refuse-private';
-  }
-  if (sensitiveOn) return 'sensitive';
-  return privateOn ? 'private' : 'refuse-private';
+  return null;
 }
 
 /** The board names Smart Boards may file under: boards clips
@@ -318,7 +318,15 @@ export async function saveRecord(
   if (record.text) {
     const match = detectSecret(record.text);
     if (match) {
-      if (match.kind === 'credential' && (await getExcludeCredentials())) {
+      // Exclude passwords refuses auto-captured credentials;
+      // an explicitly armed Private save is deliberate, so
+      // it is exempt — the clip goes to the Vault instead.
+      const explicitlyPrivate = options?.protect || options?.privateRoom;
+      if (
+        match.kind === 'credential' &&
+        !explicitlyPrivate &&
+        (await getExcludeCredentials())
+      ) {
         return {
           status: 'excluded',
           message: 'That looks like a password or key — not saved. (Settings → Privacy)',
