@@ -53,7 +53,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test:contract": "node scripts/contract-test.mjs",
+    "test:contract": "node scripts/contract-test.mjs && node scripts/smartboard-test.mjs",
     "test:smartboard": "node scripts/smartboard-test.mjs"
   },
   "private": true
