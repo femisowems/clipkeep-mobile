@@ -25,9 +25,10 @@ import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
 import { getSnippetName, type BoardCount } from '@/lib/db';
+import { documentTypeLabel, openDocument } from '@/lib/document';
 import { domainOf, formatBytes, formatDuration, isHexColor, relativeTime } from '@/lib/format';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
-import { isVideoClip, type LocalClip } from '@/lib/types';
+import { isDocumentClip, isLocalOnlyClip, isVideoClip, type LocalClip } from '@/lib/types';
 import { localVideoUri } from '@/lib/video';
 
 export interface ClipPatch {
@@ -82,8 +83,9 @@ export function ClipDetail({
   const [imageFullOpen, setImageFullOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
   const [snippetName, setSnippetName] = useState('');
+  const [openNote, setOpenNote] = useState<string | null>(null);
 
-  const imageMeta = clip && !isVideoClip(clip) ? clip.image : undefined;
+  const imageMeta = clip && !isLocalOnlyClip(clip) ? clip.image : undefined;
   const sha = imageMeta?.sha256;
   const ext = imageMeta ? imageExt(imageMeta.file) : '';
   const clipId = clip?.id;
@@ -166,6 +168,7 @@ export function ClipDetail({
     setEditOpen(false);
     setImageFullOpen(false);
     setNewBoardName('');
+    setOpenNote(null);
   }
 
   if (!clip) return null;
@@ -174,7 +177,7 @@ export function ClipDetail({
   const copied = copiedClipId === clip.id;
 
   const copyText =
-    isVideoClip(clip) || clip.kind === 'file'
+    isLocalOnlyClip(clip) || clip.kind === 'file'
       ? null
       : clip.kind === 'image'
         ? (clip.ocrText ?? null)
@@ -189,17 +192,17 @@ export function ClipDetail({
   // Snippets (text/link clips only): the primary action fills
   // the template in instead of copying it raw.
   const isSnippetClip =
-    !isVideoClip(clip) &&
+    !isLocalOnlyClip(clip) &&
     clip.isSnippet === true &&
     (clip.kind === 'text' || clip.kind === 'link') &&
     !!clip.text;
   const snippetAsked =
-    isSnippetClip && !isVideoClip(clip)
+    isSnippetClip && !isLocalOnlyClip(clip)
       ? askedPlaceholders(clip.text!, snippetName || undefined)
       : [];
 
   const useSnippet = async () => {
-    if (isVideoClip(clip) || !clip.text) return;
+    if (isLocalOnlyClip(clip) || !clip.text) return;
     if (snippetAsked.length > 0) {
       setFillOpen(true);
       return;
@@ -251,7 +254,7 @@ export function ClipDetail({
               <ThemedText type="small" themeColor="textSecondary">
                 {relativeTime(clip.createdAt)}
               </ThemedText>
-              {!isVideoClip(clip) && (clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
+              {!isLocalOnlyClip(clip) && (clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
                 <Pressable onPress={() => setEditOpen(true)} hitSlop={12}>
                   <ThemedText type="linkPrimary">Edit</ThemedText>
                 </Pressable>
@@ -294,6 +297,19 @@ export function ClipDetail({
                     {clip.text}
                   </ThemedText>
                 </>
+              ) : isDocumentClip(clip) ? (
+                <>
+                  <ThemedText style={styles.body}>{clip.document.name}</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {documentTypeLabel(clip)} · {formatBytes(clip.document.size)} — saved on
+                    this phone. Tap Open to view it in another app.
+                  </ThemedText>
+                  {openNote ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {openNote}
+                    </ThemedText>
+                  ) : null}
+                </>
               ) : clip.kind === 'file' && clip.file ? (
                 <>
                   <ThemedText style={styles.body}>
@@ -326,12 +342,19 @@ export function ClipDetail({
               {clip.sourceApp ? <MetaRow label="Source" value={clip.sourceApp} /> : null}
               {clip.board ? <MetaRow label="Board" value={clip.board} /> : null}
               {clip.pinned ? <MetaRow label="Pinned" value="Yes" /> : null}
-              {!isVideoClip(clip) && clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
+              {!isLocalOnlyClip(clip) && clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
               {room === 'sensitive' ? (
                 <MetaRow label="Sensitive" value="In the Sensitive room — syncs encrypted" />
               ) : null}
               {room === 'private' ? (
-                <MetaRow label="Private" value="In the Private vault — syncs encrypted" />
+                <MetaRow
+                  label="Private"
+                  value={
+                    isLocalOnlyClip(clip)
+                      ? 'In the Private vault — on this phone only'
+                      : 'In the Private vault — syncs encrypted'
+                  }
+                />
               ) : null}
               {isVideoClip(clip) ? (
                 <>
@@ -340,6 +363,13 @@ export function ClipDetail({
                     <MetaRow label="Duration" value={formatDuration(clip.video.durationMs)} />
                   ) : null}
                   <MetaRow label="Storage" value="On this phone only — videos don't sync" />
+                </>
+              ) : null}
+              {isDocumentClip(clip) ? (
+                <>
+                  <MetaRow label="Type" value={documentTypeLabel(clip)} />
+                  <MetaRow label="Size" value={formatBytes(clip.document.size)} />
+                  <MetaRow label="Storage" value="On this phone only — documents don't sync" />
                 </>
               ) : null}
               {clip.kind === 'link' && clip.text ? (
@@ -372,6 +402,21 @@ export function ClipDetail({
                 onPress={copy}
               />
             ) : null}
+            {isDocumentClip(clip) ? (
+              <ActionButton
+                icon={{
+                  ios: 'arrow.up.forward.app',
+                  android: 'open_in_new',
+                  web: 'open_in_new',
+                }}
+                label="Open"
+                tint={theme.primary}
+                onPress={async () => {
+                  const result = await openDocument(clip);
+                  setOpenNote(result.status === 'opened' ? null : result.message);
+                }}
+              />
+            ) : null}
             <ActionButton
               icon={{ ios: 'pin', android: 'push_pin', web: 'push_pin' }}
               label={clip.pinned ? 'Unpin' : 'Pin'}
@@ -379,7 +424,7 @@ export function ClipDetail({
               active={clip.pinned}
               onPress={() => onMutate({ pinned: !clip.pinned })}
             />
-            {!isVideoClip(clip) && (clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
+            {!isLocalOnlyClip(clip) && (clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
               <ActionButton
                 icon={{ ios: 'text.quote', android: 'format_quote', web: 'format_quote' }}
                 label="Snippet"
@@ -498,9 +543,9 @@ export function ClipDetail({
           </Pressable>
         </Pressable>
       </Modal>
-      <SnippetFill clip={fillOpen && !isVideoClip(clip) ? clip : null} onClose={() => setFillOpen(false)} />
+      <SnippetFill clip={fillOpen && !isLocalOnlyClip(clip) ? clip : null} onClose={() => setFillOpen(false)} />
       <ClipEdit
-        clip={editOpen && !isVideoClip(clip) ? clip : null}
+        clip={editOpen && !isLocalOnlyClip(clip) ? clip : null}
         onSave={async (text) => {
           await onMutate({ text });
         }}

@@ -31,7 +31,12 @@ import { BoardCoverColors, CardActiveRing, CardColors, FontFamilies, Fonts, Spac
 import { useTheme } from '@/hooks/use-theme';
 import { presignDownload, pullAll, pushPending } from '@/lib/api';
 import { setScreenCaptureBlocked } from '@/lib/biometrics';
-import { captureSharedImage, captureSharedText, captureSharedVideo } from '@/lib/capture';
+import {
+  captureSharedDocument,
+  captureSharedImage,
+  captureSharedText,
+  captureSharedVideo,
+} from '@/lib/capture';
 import { useCapture } from '@/lib/capture-context';
 import {
   addExtraBoard,
@@ -61,7 +66,8 @@ import { materializeProtectedClips } from '@/lib/protected-sync';
 import { useVault } from '@/lib/vault';
 import { getStoredVaultKey } from '@/lib/vault-store';
 import { useSession } from '@/lib/session';
-import { isVideoClip, type LocalClip } from '@/lib/types';
+import { resolveDocumentType } from '@/lib/document';
+import { isLocalOnlyClip, type LocalClip } from '@/lib/types';
 
 /**
  * The Gallery (Design C): header + sync state, search, the three
@@ -95,9 +101,11 @@ function matchesQuery(clip: LocalClip, query: string): boolean {
   // source apps, board, hex (a colour clip's text) and OCR text.
   // A video's searchable text is the name it was shared with.
   const haystack = (
-    isVideoClip(clip)
+    clip.kind === 'video'
       ? [clip.video.name, clip.sourceApp, clip.board]
-      : [clip.text, clip.linkTitle, clip.sourceApp, clip.board, clip.ocrText, clip.file?.name]
+      : clip.kind === 'document'
+        ? [clip.document.name, clip.sourceApp, clip.board]
+        : [clip.text, clip.linkTitle, clip.sourceApp, clip.board, clip.ocrText, clip.file?.name]
   )
     .filter(Boolean)
     .join('\n')
@@ -501,6 +509,16 @@ export default function GalleryScreen() {
     const mediaFiles = shareIntent.files ?? [];
     const imageFiles = mediaFiles.filter((f) => (f.mimeType ?? '').startsWith('image/'));
     const videoFiles = mediaFiles.filter((f) => (f.mimeType ?? '').startsWith('video/'));
+    // Documents route by the curated type table (the same
+    // allow-list intake validates against) — a file outside
+    // the set never reaches capture, and the share still
+    // gets its "couldn't read" note below.
+    const documentFiles = mediaFiles.filter(
+      (f) =>
+        !(f.mimeType ?? '').startsWith('image/') &&
+        !(f.mimeType ?? '').startsWith('video/') &&
+        resolveDocumentType(f.mimeType, f.fileName) !== null,
+    );
     const shareKey =
       sharedText ??
       (mediaFiles.length > 0 ? `files:${mediaFiles.map((f) => f.path).join('|')}` : 'empty');
@@ -550,10 +568,11 @@ export default function GalleryScreen() {
         } else {
           setNote(result.message);
         }
-      } else if (imageFiles.length > 0 || videoFiles.length > 0) {
+      } else if (imageFiles.length > 0 || videoFiles.length > 0 || documentFiles.length > 0) {
         let savedClipId: string | null = null;
         let savedImages = 0;
         let savedVideos = 0;
+        let savedDocuments = 0;
         let duplicateCount = 0;
         let failure: string | null = null;
         for (const file of imageFiles) {
@@ -578,18 +597,42 @@ export default function GalleryScreen() {
             failure = result.message;
           }
         }
-        const savedCount = savedImages + savedVideos;
+        for (const file of documentFiles) {
+          const result = await captureSharedDocument(file);
+          if (result.status === 'saved') {
+            savedDocuments += 1;
+            savedClipId = result.clip.id;
+          } else if (result.status === 'duplicate') {
+            duplicateCount += 1;
+          } else if (result.status === 'failed') {
+            failure = result.message;
+          }
+        }
+        const savedCount = savedImages + savedVideos + savedDocuments;
         if (savedClipId) await landOnClip(savedClipId);
         if (savedCount > 0) {
           const ok = await doSync();
-          if (savedVideos > 0 && savedImages === 0) {
-            // Videos never sync — the note says so plainly
-            // instead of borrowing the synced wording.
-            setNote(
-              savedVideos > 1
-                ? `${savedVideos} shared videos saved on this phone — videos don't sync.`
-                : "Shared video saved on this phone — videos don't sync.",
-            );
+          if (savedImages === 0 && savedVideos + savedDocuments > 0) {
+            // Videos and documents never sync — the note says
+            // so plainly instead of borrowing the synced
+            // wording.
+            if (savedVideos > 0 && savedDocuments > 0) {
+              setNote(
+                `${savedVideos + savedDocuments} shared files saved on this phone — videos and documents don't sync.`,
+              );
+            } else if (savedVideos > 0) {
+              setNote(
+                savedVideos > 1
+                  ? `${savedVideos} shared videos saved on this phone — videos don't sync.`
+                  : "Shared video saved on this phone — videos don't sync.",
+              );
+            } else {
+              setNote(
+                savedDocuments > 1
+                  ? `${savedDocuments} shared documents saved on this phone — documents don't sync.`
+                  : "Shared document saved on this phone — documents don't sync.",
+              );
+            }
           } else if (savedCount > 1) {
             setNote(
               ok
@@ -601,9 +644,11 @@ export default function GalleryScreen() {
           }
         } else if (duplicateCount > 0) {
           setNote(
-            videoFiles.length > 0 && imageFiles.length === 0
-              ? 'That shared video is already your newest clip.'
-              : 'That shared image is already your newest clip.',
+            documentFiles.length > 0 && imageFiles.length === 0 && videoFiles.length === 0
+              ? 'That shared document is already your newest clip.'
+              : videoFiles.length > 0 && imageFiles.length === 0
+                ? 'That shared video is already your newest clip.'
+                : 'That shared image is already your newest clip.',
           );
         } else if (failure) {
           setNote(failure);
@@ -611,7 +656,9 @@ export default function GalleryScreen() {
           setNote("That shared media didn't contain anything ClipKeep can save.");
         }
       } else {
-        setNote("Couldn't read that share — ClipKeep can save text, links, images, and videos.");
+        setNote(
+          "Couldn't read that share — ClipKeep can save text, links, images, videos, and documents (PDF, Office, text).",
+        );
       }
     })();
   }, [hasShareIntent, shareIntent, resetShareIntent, reload, doSync, setNote]);
@@ -665,7 +712,7 @@ export default function GalleryScreen() {
   }, []);
 
   const snippetCount = useMemo(
-    () => clips.filter((clip) => !isVideoClip(clip) && clip.isSnippet === true).length,
+    () => clips.filter((clip) => !isLocalOnlyClip(clip) && clip.isSnippet === true).length,
     [clips],
   );
 
@@ -683,7 +730,7 @@ export default function GalleryScreen() {
     let out = clips;
     if (board) out = out.filter((clip) => clip.board === board);
     if (pinnedOnly) out = out.filter((clip) => clip.pinned);
-    if (snippetsOnly) out = out.filter((clip) => !isVideoClip(clip) && clip.isSnippet === true);
+    if (snippetsOnly) out = out.filter((clip) => !isLocalOnlyClip(clip) && clip.isSnippet === true);
     const q = query.trim().toLowerCase();
     if (q) out = out.filter((clip) => matchesQuery(clip, q));
     return out;

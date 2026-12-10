@@ -58,6 +58,13 @@ Notes:
   push queries exclude it by kind, and the bytes never leave the
   device. This is a local-store matter, not a contract change — the
   five wire kinds above are untouched.
+- **Documents never sync (mobile, v1).** A shared document (the
+  curated PDF / Office / text set registered in `app.json`) is
+  stored the same way (`kind: "document"` in the phone's store
+  only — see `DocumentClip` in `src/lib/types.ts`), deliberately
+  distinct from the wire `file` kind, whose metadata syncs.
+  The push queries exclude it by kind on both the plaintext and
+  the encrypted room path, and the bytes never leave the device.
 
 ## Protected records (Dec 10, 2026)
 

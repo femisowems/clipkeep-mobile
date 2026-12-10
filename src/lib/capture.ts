@@ -17,10 +17,26 @@ import {
   rewriteClipPayload,
   type ClipRoom,
 } from './db';
+import {
+  MAX_DOCUMENT_BYTES,
+  deleteLocalDocumentFile,
+  documentsDir,
+  localDocumentFile,
+  resolveDocumentType,
+} from './document';
 import { formatBytes, isHexColor } from './format';
 import { detectSecret } from './secrets';
 import { smartBoardAssignment } from './smartboard';
-import { isVideoClip, type ClipRecord, type LocalClip, type StoredClip, type VideoClip } from './types';
+import {
+  isDocumentClip,
+  isLocalOnlyClip,
+  isVideoClip,
+  type ClipRecord,
+  type DocumentClip,
+  type LocalClip,
+  type StoredClip,
+  type VideoClip,
+} from './types';
 import {
   MAX_VIDEO_BYTES,
   deleteLocalVideoFile,
@@ -256,7 +272,7 @@ export async function saveRecord(
 ): Promise<CaptureResult> {
   if (await getSkipDuplicates()) {
     const latest = await latestClip();
-    if (latest && !isVideoClip(latest) && sameContent(latest, record)) {
+    if (latest && !isLocalOnlyClip(latest) && sameContent(latest, record)) {
       return { status: 'duplicate' };
     }
   }
@@ -517,5 +533,121 @@ export async function captureSharedVideo(
     if (storedName) deleteLocalVideoFile(storedName);
     const detail = e instanceof Error ? e.message : String(e);
     return { status: 'failed', message: `Couldn't save the shared video. ${detail.slice(0, 120)}` };
+  }
+}
+
+export interface SharedDocumentFile {
+  path: string;
+  mimeType?: string | null;
+  fileName?: string | null;
+}
+
+/** A share-sheet document (curated document shares,
+ *  Dec 10, 2026): the bytes are copied into the app's
+ *  documents directory under the clip's own id — the
+ *  shared cache file is the plugin's to clean up, and the
+ *  shared name is display text, not a path. Phone-only,
+ *  exactly like video: the record is a DocumentClip, a
+ *  shape the sync stream never sees, and the push queries
+ *  exclude its kind outright. Intake validates against
+ *  the curated type table again (registration gates the
+ *  share sheet; this gates the store), then the size cap,
+ *  skip-duplicates against the newest clip, and the
+ *  history limit after the save — every refusal a note,
+ *  never silence. Secret detection does not apply: it
+ *  reads text, and a document's bytes are never scanned. */
+export async function captureSharedDocument(
+  shared: SharedDocumentFile,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
+  let storedName: string | null = null;
+  try {
+    const resolved = resolveDocumentType(shared.mimeType, shared.fileName);
+    if (!resolved) {
+      return {
+        status: 'failed',
+        message: "That shared file isn't a document ClipKeep can store.",
+      };
+    }
+    const source = new File(shared.path);
+    if (!source.exists) {
+      return {
+        status: 'failed',
+        message: "Couldn't read that shared document — it may have been moved.",
+      };
+    }
+    const size = source.size ?? 0;
+    if (size === 0) return { status: 'empty' };
+    if (size > MAX_DOCUMENT_BYTES) {
+      return {
+        status: 'failed',
+        message: `That document is ${formatBytes(size)} — ClipKeep saves documents up to ${formatBytes(MAX_DOCUMENT_BYTES)}, so it wasn't saved.`,
+      };
+    }
+    const name = shared.fileName?.trim() || `Document.${resolved.ext}`;
+    if (await getSkipDuplicates()) {
+      const latest = await latestClip();
+      if (
+        latest &&
+        isDocumentClip(latest) &&
+        latest.document.size === size &&
+        latest.document.name === name
+      ) {
+        return { status: 'duplicate' };
+      }
+    }
+    const id = randomUUID();
+    storedName = `${id}.${resolved.ext}`;
+    const dest = localDocumentFile(storedName);
+    documentsDir().create({ idempotent: true, intermediates: true });
+    try {
+      source.copy(dest);
+    } catch {
+      // Some providers hand over a file the copy path can't
+      // relocate; stream the bytes through instead.
+      dest.create({ overwrite: true });
+      dest.write(await source.bytes());
+    }
+    const now = nowSeconds();
+    const clip: DocumentClip = {
+      schema: 1,
+      id,
+      kind: 'document',
+      document: { file: storedName, name, size, mimeType: resolved.mimeType },
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
+      board: null,
+      origin: { deviceId: await deviceId(), platform: Platform.OS },
+      deleted: false,
+      rev: 0,
+      serverUpdatedAt: 0,
+    };
+    // A document marked private is born into the Private
+    // room, like a video: the room column moves it out of
+    // the open grid into the Vault, and its bytes stay
+    // phone-only — the room marks the intent and the gate;
+    // only the bytes don't travel yet.
+    const room: ClipRoom | null = options?.protect ? 'private' : null;
+    // Smart Boards: an open-grid document takes the board
+    // its source names, same rule as video (no source
+    // identity arrives with a share, so in practice the
+    // matcher rarely fires — the rule is uniform anyway).
+    // The board is local, like the clip.
+    if (room === null) {
+      clip.board = await smartBoardAssignment(null, { text: name }, await knownBoardNames());
+    }
+    await insertLocalClip(clip, { room });
+    try {
+      await enforceHistoryLimit(await getHistoryLimit());
+    } catch {
+      // Retention is housekeeping; it never fails a save.
+    }
+    return { status: 'saved', clip, room };
+  } catch (e) {
+    // A failed save must not leave its copied bytes behind.
+    if (storedName) deleteLocalDocumentFile(storedName);
+    const detail = e instanceof Error ? e.message : String(e);
+    return { status: 'failed', message: `Couldn't save the shared document. ${detail.slice(0, 120)}` };
   }
 }

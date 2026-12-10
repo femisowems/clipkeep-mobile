@@ -68,6 +68,9 @@ ever enter the sync stream.
 - Private **videos**: the clip can be marked Private and is gated
   locally, but video bytes do not sync in this pass — `VideoClip` is not
   a sync record on any client yet.
+- Private **documents**: same shape — a shared document can be marked
+  Private and is gated locally, but its bytes do not sync in this
+  pass; `DocumentClip` is not a sync record on any client yet.
 - Mac-originated detected secrets keep their existing local-only
   behaviour; they are not rerouted into protected sync in this pass.
 

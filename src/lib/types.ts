@@ -143,11 +143,66 @@ export interface VideoClip {
   serverUpdatedAt: number;
 }
 
+/**
+ * A phone-only document clip (curated document shares,
+ * Dec 10, 2026): a PDF / Office / text document shared into
+ * ClipKeep. Deliberately NOT the wire contract's 'file'
+ * kind — that kind is a Mac-copied file whose metadata
+ * syncs, and a shared document's bytes live only on this
+ * phone, so syncing its metadata would strand a name-only
+ * clip on every other device. Like VideoClip, a document
+ * lives only in this device's store, in a shape the sync
+ * types never see: the push queries exclude kind =
+ * 'document' outright (both the plaintext and the encrypted
+ * room path), the bytes stay in the app's documents
+ * directory, `rev` stays 0 forever, and a delete drops the
+ * row and the bytes outright.
+ */
+export interface DocumentClip {
+  schema: 1;
+  id: string;
+  kind: 'document';
+  document: {
+    /** Stored file name inside the app's documents directory. */
+    file: string;
+    /** The name the share arrived with (tile, detail, search). */
+    name: string;
+    /** Bytes on disk — the intake cap is enforced against it. */
+    size: number;
+    /** The curated MIME type validated at intake — the type
+     *  the system viewer is handed on Open. */
+    mimeType: string;
+  };
+  sourceApp?: string;
+  /** Seconds since 1970. */
+  createdAt: number;
+  /** Touched on ANY mutation. */
+  updatedAt: number;
+  pinned: boolean;
+  board: string | null;
+  origin: { deviceId: string; platform: string };
+  /** Tombstone flag — deletes are rows, not absences. */
+  deleted: boolean;
+  rev: number;
+  serverUpdatedAt: number;
+}
+
 /** What the local store and the Gallery actually hold: synced
- *  wire records plus phone-only video clips. Sync code paths
- *  (api.ts, the push queries) only ever see StoredClip. */
-export type LocalClip = StoredClip | VideoClip;
+ *  wire records plus phone-only video and document clips.
+ *  Sync code paths (api.ts, the push queries) only ever see
+ *  StoredClip. */
+export type LocalClip = StoredClip | VideoClip | DocumentClip;
 
 export function isVideoClip(clip: LocalClip): clip is VideoClip {
   return clip.kind === 'video';
+}
+
+export function isDocumentClip(clip: LocalClip): clip is DocumentClip {
+  return clip.kind === 'document';
+}
+
+/** A clip that exists only on this phone — not a wire
+ *  record, never pushed, no text/snippet/sealed semantics. */
+export function isLocalOnlyClip(clip: LocalClip): clip is VideoClip | DocumentClip {
+  return clip.kind === 'video' || clip.kind === 'document';
 }

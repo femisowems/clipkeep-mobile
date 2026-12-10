@@ -12,7 +12,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { SENSITIVE_TTL_SECONDS } from '@/lib/db';
 import { verifyKeyAgainstStore } from '@/lib/protected-sync';
 import { useVault } from '@/lib/vault';
-import { isVideoClip, type LocalClip } from '@/lib/types';
+import { isLocalOnlyClip, type LocalClip } from '@/lib/types';
 
 /**
  * The Sensitive room (Dec 10, 2026) — mockup Variation A: a
@@ -56,7 +56,7 @@ export function SensitiveRoom({
   );
 
   const copy = async (clip: LocalClip) => {
-    if (isVideoClip(clip) || !clip.text) return;
+    if (isLocalOnlyClip(clip) || !clip.text) return;
     vault.poke();
     const value = clip.text;
     await Clipboard.setStringAsync(value);
@@ -134,7 +134,8 @@ function expiryLabel(clip: LocalClip): string {
 }
 
 function kindLabel(clip: LocalClip): string {
-  if (isVideoClip(clip)) return 'Video';
+  if (clip.kind === 'video') return 'Video';
+  if (clip.kind === 'document') return 'Document';
   switch (clip.kind) {
     case 'link':
       return 'Link';
@@ -162,8 +163,8 @@ function SensitiveRow({
 }) {
   const theme = useTheme();
   const [confirming, setConfirming] = useState(false);
-  const sealed = !isVideoClip(clip) && clip.protected !== undefined;
-  const canCopy = !isVideoClip(clip) && !!clip.text;
+  const sealed = !isLocalOnlyClip(clip) && clip.protected !== undefined;
+  const canCopy = !isLocalOnlyClip(clip) && !!clip.text;
   return (
     <ThemedView type="surface" style={[styles.row, { borderColor: theme.border }]}>
       <Pressable onPress={canCopy ? onCopy : onOpen} style={styles.rowMain}>
