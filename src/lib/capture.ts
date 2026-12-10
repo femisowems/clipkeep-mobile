@@ -12,11 +12,14 @@ import {
   getSkipDuplicates,
   insertLocalClip,
   latestClip,
+  listBoards,
+  listExtraBoards,
   listPendingPush,
   rewriteClipPayload,
 } from './db';
 import { formatBytes, isHexColor } from './format';
 import { detectSecret } from './secrets';
+import { smartBoardAssignment } from './smartboard';
 import { isVideoClip, type ClipRecord, type LocalClip, type StoredClip, type VideoClip } from './types';
 import {
   MAX_VIDEO_BYTES,
@@ -60,6 +63,14 @@ async function baseRecord(kind: ClipRecord['kind']): Promise<ClipRecord> {
     origin: { deviceId: await deviceId(), platform: Platform.OS },
     deleted: false,
   };
+}
+
+/** The board names Smart Boards may file under: boards clips
+ *  already carry (the only ones other devices can have) plus
+ *  the empty boards created on this phone. */
+async function knownBoardNames(): Promise<string[]> {
+  const [boards, extras] = await Promise.all([listBoards(), listExtraBoards()]);
+  return [...boards.map((b) => b.name), ...extras];
 }
 
 /** Classify raw text into a record (null when there's nothing to
@@ -216,9 +227,11 @@ function sameContent(a: ClipRecord, b: ClipRecord): boolean {
  *  the Privacy card — a detected credential is refused
  *  outright when "Exclude passwords" is on, and any detected
  *  secret is stored marked secret (this phone only) when
- *  "Sensitive clips stay on this phone" is on — then the
- *  history limit trims the oldest unpinned clips. Detection
- *  only sees text; an image's bytes carry nothing to scan. */
+ *  "Sensitive clips stay on this phone" is on — then Smart
+ *  Boards files the clip under an existing board its source
+ *  names, and the history limit trims the oldest unpinned
+ *  clips. Detection only sees text; an image's bytes carry
+ *  nothing to scan. */
 export async function saveRecord(record: ClipRecord): Promise<CaptureResult> {
   if (await getSkipDuplicates()) {
     const latest = await latestClip();
@@ -239,7 +252,17 @@ export async function saveRecord(record: ClipRecord): Promise<CaptureResult> {
       if (await getSecretsLocalOnly()) secret = true;
     }
   }
-  const stored: StoredClip = { ...record, rev: 0, serverUpdatedAt: 0 };
+  // Smart Boards (smartboard.ts): only a clip with no board
+  // yet is eligible, and never a secret — on the Mac a
+  // boarded clip is a keeper that never expires, and the
+  // phone keeps the same rule so a secret is never silently
+  // auto-kept. The assignment is the record's own board
+  // field, so it syncs like any manual filing.
+  let board = record.board;
+  if (board == null && !secret) {
+    board = smartBoardAssignment(board, record, await knownBoardNames());
+  }
+  const stored: StoredClip = { ...record, board, rev: 0, serverUpdatedAt: 0 };
   await insertLocalClip(stored, secret);
   try {
     await enforceHistoryLimit(await getHistoryLimit());
@@ -432,6 +455,12 @@ export async function captureSharedVideo(shared: SharedVideoFile): Promise<Captu
       rev: 0,
       serverUpdatedAt: 0,
     };
+    // Smart Boards, same rule as the record funnel: a video
+    // with no board yet takes the board its source names.
+    // The kind is phone-only, so the board is local too.
+    if (clip.board == null) {
+      clip.board = smartBoardAssignment(clip.board, clip, await knownBoardNames());
+    }
     await insertLocalClip(clip);
     try {
       await enforceHistoryLimit(await getHistoryLimit());
