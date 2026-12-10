@@ -42,11 +42,17 @@ export function ProtectedStrip({
     <Pressable
       onPress={() => onOpen(room)}
       accessibilityRole="button"
-      accessibilityLabel={`Open ${label} room, ${count} ${count === 1 ? 'clip' : 'clips'}${locked ? ', locked' : ''}`}
+      accessibilityLabel={`Open ${label} room, ${count} ${count === 1 ? 'clip' : 'clips'}${
+        locked ? ', locked' : `, auto-locks in ${vault.secondsLeft} seconds`
+      }`}
       style={({ pressed }) => [styles.segment, pressed && styles.pressed]}>
-      <SymbolView name={icon} size={15} tintColor={tint} />
-      <ThemedText style={styles.segmentLabel}>{label}</ThemedText>
-      <ThemedText style={styles.segmentCount}>{count}</ThemedText>
+      <SymbolView name={icon} size={14} tintColor={tint} />
+      <ThemedText style={styles.segmentLabel} numberOfLines={1}>
+        {label}
+      </ThemedText>
+      <ThemedText style={styles.segmentCount} numberOfLines={1}>
+        {count}
+      </ThemedText>
     </Pressable>
   );
 
@@ -63,7 +69,7 @@ export function ProtectedStrip({
               ? { ios: 'lock.fill', android: 'lock', web: 'lock' }
               : { ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }
           }
-          size={15}
+          size={14}
           tintColor={locked ? theme.textSecondary : theme.primary}
         />
         {segment(
@@ -85,13 +91,26 @@ export function ProtectedStrip({
         )}
         <View style={styles.spacer} />
         {!locked ? (
-          <ThemedText type="small" themeColor="textSecondary">
-            Auto-locks in {vault.secondsLeft}s
-          </ThemedText>
+          <View
+            style={styles.countdown}
+            accessible
+            accessibilityLabel={`Auto-locks in ${vault.secondsLeft} seconds`}>
+            <SymbolView
+              name={{ ios: 'timer', android: 'timer', web: 'timer' }}
+              size={12}
+              tintColor={theme.textSecondary}
+            />
+            <ThemedText
+              themeColor="textSecondary"
+              style={styles.countdownText}
+              numberOfLines={1}>
+              {vault.secondsLeft}s
+            </ThemedText>
+          </View>
         ) : null}
         <SymbolView
           name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-          size={14}
+          size={12}
           tintColor={theme.textSecondary}
         />
       </View>
@@ -107,21 +126,34 @@ const styles = StyleSheet.create({
   strip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 5,
     borderWidth: 1,
     borderRadius: 16,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     minHeight: 52,
   },
   segment: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     paddingVertical: 10,
+    flexShrink: 1,
   },
-  segmentLabel: { fontSize: 13.5, fontWeight: '700' },
-  segmentCount: { fontSize: 14, fontWeight: '800' },
-  dot: { fontSize: 14, fontWeight: '800' },
-  spacer: { flex: 1 },
+  segmentLabel: { fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  segmentCount: { fontSize: 13.5, fontWeight: '800', flexShrink: 0 },
+  dot: { fontSize: 14, fontWeight: '800', flexShrink: 0 },
+  spacer: { flex: 1, minWidth: 0 },
+  // Compact countdown (timer icon + "55s"): the full
+  // "Auto-locks in 55s" ran off the right edge. It yields
+  // space before the room labels do (higher flexShrink);
+  // the full wording lives in the accessibility label.
+  countdown: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    flexShrink: 2,
+    minWidth: 0,
+  },
+  countdownText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
   pressed: { opacity: 0.65 },
 });
