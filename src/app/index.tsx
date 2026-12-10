@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -1029,8 +1029,8 @@ export default function GalleryScreen() {
  * the vault-styled "Save to Private" and a tap confirms.
  * Swipe back or tap the dismiss control to disarm.
  * Swipe-to-arm, tap-to-confirm: an accidental swipe alone
- * never saves anything. PanResponder only — no new native
- * dependency, so this ships by OTA.
+ * never saves anything. Built-in responder props only —
+ * no new native dependency, so this ships by OTA.
  */
 const SWIPE_ARM_THRESHOLD = 72;
 
@@ -1049,14 +1049,90 @@ function SwipeSaveButton({
 }) {
   const theme = useTheme();
   const [translateX] = useState(() => new Animated.Value(0));
-  const [willToggle] = useState(false);
+  const [willToggle, setWillToggle] = useState(false);
+  // A drag must never double-fire as the tap that follows it.
+  const suppressTapUntil = useRef(0);
+
+  const springBack = useEffectEvent(() => {
+    setWillToggle(false);
+    Animated.spring(translateX, {
+      toValue: 0,
+      useNativeDriver: true,
+      bounciness: 6,
+      speed: 18,
+    }).start();
+  });
+  const shouldSwipe = useEffectEvent(
+    (dx: number, dy: number) =>
+      !capturing && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4,
+  );
+  const swipeMove = useEffectEvent((dx: number) => {
+    // Progress toward toggling: right when idle (arm), left
+    // when armed (disarm). Past the threshold the button
+    // resists, so the arm point is felt in the drag as well
+    // as seen in the label.
+    const direction = armed ? -1 : 1;
+    const progress = dx * direction;
+    const capped =
+      progress > SWIPE_ARM_THRESHOLD
+        ? SWIPE_ARM_THRESHOLD + Math.min(28, (progress - SWIPE_ARM_THRESHOLD) * 0.25)
+        : Math.max(progress, -24);
+    translateX.setValue(capped * direction);
+    const will = progress >= SWIPE_ARM_THRESHOLD;
+    if (will !== willToggle) setWillToggle(will);
+  });
+  const swipeRelease = useEffectEvent((dx: number) => {
+    if (Math.abs(dx) > 12) {
+      suppressTapUntil.current = Date.now() + 350;
+    }
+    const progress = dx * (armed ? -1 : 1);
+    if (progress >= SWIPE_ARM_THRESHOLD) {
+      if (armed) onDisarm();
+      else onArm();
+    }
+    springBack();
+  });
+
+  // Raw responder props rather than PanResponder: the drag
+  // distance is just pageX from the touch start, and this
+  // keeps the gesture on the same View that renders the
+  // track. We only claim the responder once the drag is
+  // clearly horizontal, so taps still land on the button.
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const dragDx = (pageX: number) => pageX - (touchStart.current?.x ?? pageX);
+  const responderProps = {
+    onTouchStart: (event: { nativeEvent: { pageX: number; pageY: number } }) => {
+      touchStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+    },
+    onMoveShouldSetResponder: (event: { nativeEvent: { pageX: number; pageY: number } }) =>
+      shouldSwipe(
+        dragDx(event.nativeEvent.pageX),
+        event.nativeEvent.pageY - (touchStart.current?.y ?? event.nativeEvent.pageY),
+      ),
+    onResponderGrant: () => {
+      translateX.stopAnimation();
+    },
+    onResponderMove: (event: { nativeEvent: { pageX: number } }) => {
+      swipeMove(dragDx(event.nativeEvent.pageX));
+    },
+    onResponderRelease: (event: { nativeEvent: { pageX: number } }) => {
+      swipeRelease(dragDx(event.nativeEvent.pageX));
+      touchStart.current = null;
+    },
+    onResponderTerminate: () => {
+      springBack();
+      touchStart.current = null;
+    },
+    onResponderTerminationRequest: () => false,
+  };
 
   const handlePress = () => {
+    if (Date.now() < suppressTapUntil.current) return;
     onSave();
   };
 
   return (
-    <View style={styles.swipeWrap}>
+    <View style={styles.swipeWrap} {...responderProps}>
       <View
         style={[
           styles.swipeTrack,
