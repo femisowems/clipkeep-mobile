@@ -1153,15 +1153,6 @@ function SwipeSaveButton({
               ? 'Saves the current clipboard into your Private room. Swipe left on this button to cancel.'
               : 'Swipe right on this button to arm a private save, or use the Save privately action.'
           }
-          accessibilityActions={
-            armed
-              ? [{ name: 'disarmPrivateSave', label: 'Cancel private save' }]
-              : [{ name: 'armPrivateSave', label: 'Save privately' }]
-          }
-          onAccessibilityAction={(event) => {
-            if (event.nativeEvent.actionName === 'armPrivateSave') onArm();
-            else if (event.nativeEvent.actionName === 'disarmPrivateSave') onDisarm();
-          }}
           style={({ pressed }) => [
             styles.captureButton,
             {
@@ -1221,11 +1212,9 @@ function SwipeSaveButton({
             accessibilityRole="button"
             accessibilityLabel="Cancel private save"
             style={styles.swipeDismiss}>
-            <SymbolView
-              name={{ ios: 'xmark', android: 'close', web: 'close' }}
-              size={13}
-              tintColor={theme.onPrimary}
-            />
+            <ThemedText style={{ color: theme.onPrimary, fontSize: 13, fontWeight: '800' }}>
+              ✕
+            </ThemedText>
           </Pressable>
         ) : null}
       </Animated.View>
