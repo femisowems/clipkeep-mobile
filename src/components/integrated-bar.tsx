@@ -35,8 +35,8 @@ import { useCapture } from '@/lib/capture-context';
  *
  * The action is icon-only (Femi, Dec 10, 2026 — the
  * "Save clipboard" label truncated against the swipe
- * chevrons): a large centred + when idle, a lock on the
- * darker vault teal when armed, and the destination
+ * chevrons): a large centred + when idle, a dark lock on
+ * vault mustard when armed, and the destination
  * glyph previewed once a drag passes the threshold.
  * The words live in the hint above the bar and in the
  * accessibility label, not on the button.
@@ -222,6 +222,16 @@ function SwipeSaveButton() {
     void capture();
   };
 
+  // Armed (or about to arm) wears vault mustard with a dark
+  // glyph; dragging an armed button past the cancel
+  // threshold returns to the idle teal, previewing the
+  // disarm. The armed colour is a different hue, not a
+  // darker teal: primary → primaryDark was too subtle to
+  // read as a state change (Femi, Dec 10, 2026).
+  const privatePreview = armed !== willToggle;
+  const buttonBg = privatePreview ? theme.vault : theme.primary;
+  const buttonFg = privatePreview ? theme.onVault : theme.onPrimary;
+
   return (
     <View style={styles.swipeWrap} {...responderProps}>
       <View
@@ -263,18 +273,13 @@ function SwipeSaveButton() {
           style={({ pressed }) => [
             styles.captureButton,
             {
-              // Armed (or about to arm) wears the darker
-              // vault teal; dragging an armed button past
-              // the cancel threshold lightens back to the
-              // idle teal, previewing the disarm.
-              backgroundColor:
-                armed !== willToggle ? theme.primaryDark : theme.primary,
-              shadowColor: theme.primary,
+              backgroundColor: buttonBg,
+              shadowColor: buttonBg,
             },
             (pressed || capturing) && styles.pressed,
           ]}>
           {capturing ? (
-            <ActivityIndicator color={theme.onPrimary} />
+            <ActivityIndicator color={buttonFg} />
           ) : (
             <SymbolView
               name={
@@ -287,7 +292,7 @@ function SwipeSaveButton() {
                     : { ios: 'plus', android: 'add', web: 'add' }
               }
               size={30}
-              tintColor={theme.onPrimary}
+              tintColor={buttonFg}
             />
           )}
           {!armed && !capturing && !willToggle ? (
@@ -313,11 +318,18 @@ function SwipeSaveButton() {
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Cancel private save"
-            style={styles.swipeDismiss}>
+            style={[
+              styles.swipeDismiss,
+              {
+                backgroundColor: privatePreview
+                  ? 'rgba(18,33,29,0.16)'
+                  : 'rgba(255,255,255,0.18)',
+              },
+            ]}>
             <SymbolView
               name={{ ios: 'xmark', android: 'close', web: 'close' }}
               size={13}
-              tintColor={theme.onPrimary}
+              tintColor={buttonFg}
             />
           </Pressable>
         ) : null}
