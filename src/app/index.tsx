@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   Image,
+  PanResponder,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -1031,6 +1033,8 @@ export default function GalleryScreen() {
  * never saves anything. PanResponder only — no new native
  * dependency, so this ships by OTA.
  */
+const SWIPE_ARM_THRESHOLD = 72;
+
 function SwipeSaveButton({
   armed,
   capturing,
@@ -1045,24 +1049,185 @@ function SwipeSaveButton({
   onSave: () => void;
 }) {
   const theme = useTheme();
+  const [translateX] = useState(() => new Animated.Value(0));
+  const [willToggle, setWillToggle] = useState(false);
+  const willToggleRef = useRef(false);
+  // A drag must never double-fire as the tap that follows it.
+  const suppressTapUntil = useRef(0);
+  const latest = useRef({ armed, capturing, onArm, onDisarm });
+  useEffect(() => {
+    latest.current = { armed, capturing, onArm, onDisarm };
+  }, [armed, capturing, onArm, onDisarm]);
+
+  const [panResponder] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) =>
+        !latest.current.capturing &&
+        Math.abs(gesture.dx) > 12 &&
+        Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+      onPanResponderGrant: () => {
+        translateX.stopAnimation();
+      },
+      onPanResponderMove: (_event, gesture) => {
+        // Progress toward toggling: right when idle (arm),
+        // left when armed (disarm). Past the threshold the
+        // button resists, so the arm point is felt in the
+        // drag as well as seen in the label.
+        const direction = latest.current.armed ? -1 : 1;
+        const progress = gesture.dx * direction;
+        const capped =
+          progress > SWIPE_ARM_THRESHOLD
+            ? SWIPE_ARM_THRESHOLD + Math.min(28, (progress - SWIPE_ARM_THRESHOLD) * 0.25)
+            : Math.max(progress, -24);
+        translateX.setValue(capped * direction);
+        const will = progress >= SWIPE_ARM_THRESHOLD;
+        if (will !== willToggleRef.current) {
+          willToggleRef.current = will;
+          setWillToggle(will);
+        }
+      },
+      onPanResponderRelease: (_event, gesture) => {
+        const current = latest.current;
+        if (Math.abs(gesture.dx) > 12) {
+          suppressTapUntil.current = Date.now() + 350;
+        }
+        const progress = gesture.dx * (current.armed ? -1 : 1);
+        if (progress >= SWIPE_ARM_THRESHOLD) {
+          if (current.armed) current.onDisarm();
+          else current.onArm();
+        }
+        willToggleRef.current = false;
+        setWillToggle(false);
+        Animated.spring(translateX, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 6,
+          speed: 18,
+        }).start();
+      },
+      onPanResponderTerminate: () => {
+        willToggleRef.current = false;
+        setWillToggle(false);
+        Animated.spring(translateX, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 6,
+          speed: 18,
+        }).start();
+      },
+    }),
+  );
+
+  const handlePress = () => {
+    if (Date.now() < suppressTapUntil.current) return;
+    onSave();
+  };
+
   return (
-    <Pressable
-      onPress={onSave}
-      onLongPress={armed ? onDisarm : onArm}
-      disabled={capturing}
-      style={({ pressed }) => [
-        styles.captureButton,
-        { backgroundColor: armed ? theme.primaryDark : theme.primary, shadowColor: theme.primary },
-        (pressed || capturing) && styles.pressed,
-      ]}>
-      {capturing ? (
-        <ActivityIndicator color={theme.onPrimary} />
-      ) : (
-        <ThemedText style={[styles.captureLabelText, { color: theme.onPrimary }]}>
-          {armed ? 'Save to Private' : '＋ Save current clipboard'}
+    <View style={styles.swipeWrap} {...panResponder.panHandlers}>
+      <View
+        style={[
+          styles.swipeTrack,
+          armed ? styles.swipeTrackEnd : styles.swipeTrackStart,
+          { backgroundColor: theme.badgeBg },
+        ]}>
+        <SymbolView
+          name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+          size={14}
+          tintColor={theme.primary}
+        />
+        <ThemedText type="smallBold" style={{ color: theme.primary }}>
+          {armed ? 'Cancel' : 'Private'}
         </ThemedText>
-      )}
-    </Pressable>
+      </View>
+      <Animated.View style={{ transform: [{ translateX }] }}>
+        <Pressable
+          onPress={handlePress}
+          disabled={capturing}
+          accessibilityRole="button"
+          accessibilityLabel={armed ? 'Save to Private' : 'Save current clipboard'}
+          accessibilityHint={
+            armed
+              ? 'Saves the current clipboard into your Private room. Swipe left on this button to cancel.'
+              : 'Swipe right on this button to arm a private save, or use the Save privately action.'
+          }
+          accessibilityActions={
+            armed
+              ? [{ name: 'disarmPrivateSave', label: 'Cancel private save' }]
+              : [{ name: 'armPrivateSave', label: 'Save privately' }]
+          }
+          onAccessibilityAction={(event) => {
+            if (event.nativeEvent.actionName === 'armPrivateSave') onArm();
+            else if (event.nativeEvent.actionName === 'disarmPrivateSave') onDisarm();
+          }}
+          style={({ pressed }) => [
+            styles.captureButton,
+            {
+              backgroundColor: armed || willToggle ? theme.primaryDark : theme.primary,
+              shadowColor: theme.primary,
+            },
+            (pressed || capturing) && styles.pressed,
+          ]}>
+          {capturing ? (
+            <ActivityIndicator color={theme.onPrimary} />
+          ) : (
+            <View style={styles.captureLabelRow}>
+              {armed ? (
+                <SymbolView
+                  name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+                  size={15}
+                  tintColor={theme.onPrimary}
+                />
+              ) : null}
+              <ThemedText style={[styles.captureLabelText, { color: theme.onPrimary }]}>
+                {armed
+                  ? willToggle
+                    ? 'Release to cancel'
+                    : 'Save to Private'
+                  : willToggle
+                    ? 'Release to arm private save'
+                    : '＋ Save current clipboard'}
+              </ThemedText>
+            </View>
+          )}
+          {!armed && !capturing && !willToggle ? (
+            <View style={styles.swipeHintChevrons}>
+              <SymbolView
+                name={{ ios: 'lock.open', android: 'lock_open', web: 'lock_open' }}
+                size={13}
+                tintColor={theme.onPrimary}
+              />
+              <SymbolView
+                name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                size={12}
+                tintColor={theme.onPrimary}
+              />
+              <View style={styles.swipeHintChevronOverlap}>
+                <SymbolView
+                  name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                  size={12}
+                  tintColor={theme.onPrimary}
+                />
+              </View>
+            </View>
+          ) : null}
+        </Pressable>
+        {armed && !capturing ? (
+          <Pressable
+            onPress={onDisarm}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel private save"
+            style={styles.swipeDismiss}>
+            <SymbolView
+              name={{ ios: 'xmark', android: 'close', web: 'close' }}
+              size={13}
+              tintColor={theme.onPrimary}
+            />
+          </Pressable>
+        ) : null}
+      </Animated.View>
+    </View>
   );
 }
 
@@ -1190,6 +1355,8 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 18,
   },
+  swipeTrackStart: { justifyContent: 'flex-start' },
+  swipeTrackEnd: { justifyContent: 'flex-end' },
   swipeHintChevrons: {
     position: 'absolute',
     right: 14,
