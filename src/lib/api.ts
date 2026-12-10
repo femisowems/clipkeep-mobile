@@ -1,15 +1,23 @@
 import { API_BASE } from './config';
 import {
   applyPullPage,
+  applyWireRoom,
   getLastRev,
   getSyncEnabled,
   getWifiOnlySync,
+  listPendingProtectedPush,
   listPendingPush,
   markPushed,
   markPushRejected,
 } from './db';
 import { currentConnection } from './network';
+import {
+  adoptVaultParamsFromStore,
+  sealPendingRow,
+  type BlobTransfer,
+} from './protected-sync';
 import type { ClipRecord, PullPage, StoredClip } from './types';
+import { getStoredVaultKey, getVaultParams } from './vault-store';
 
 /**
  * The sync API client. Every call carries the access token as a
@@ -68,8 +76,19 @@ export async function pullAll(tokens: TokenProvider): Promise<number> {
     await applyPullPage(page.items, page.nextSinceRev);
     changed += page.items.length;
     sinceRev = page.nextSinceRev;
-    if (!page.hasMore) return changed;
+    if (!page.hasMore) break;
   }
+  // Protected records arrive sealed and stay sealed (decryption
+  // waits for the vault), but their envelopes carry the vault's
+  // salt + iterations — a device that hasn't set up its vault
+  // adopts them here, so its passphrase prompt can derive the
+  // key. Fail-soft: adoption never fails a pull.
+  try {
+    await adoptVaultParamsFromStore();
+  } catch {
+    // The next pull retries it.
+  }
+  return changed;
 }
 
 export interface PresignDownload {
@@ -215,7 +234,6 @@ export async function pushPending(
     // The un-migrated clips fail this pass as before.
   }
   const pending = await listPendingPush();
-  if (pending.length === 0) return { pushed: 0, failed: 0, deferred: 0 };
 
   // The Wi-Fi-only gate (Settings → Sync), scoped the way the
   // mockup words it — "wait for Wi-Fi before uploading images":
@@ -246,9 +264,115 @@ export async function pushPending(
       failed += 1;
     }
   }
-  if (uploadable.length === 0) return { pushed: 0, failed, deferred };
+  let pushed = 0;
+  if (uploadable.length > 0) {
+    const records: ClipRecord[] = uploadable.map(({ rev: _rev, serverUpdatedAt: _srv, ...rest }) => rest);
+    const res = await authedFetch(
+      '/sync/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clips: records }),
+      },
+      tokens,
+    );
+    if (!res.ok) {
+      throw new Error(`Push failed (${res.status}).`);
+    }
+    const body = (await res.json()) as { results: PushResultItem[] };
+    for (const result of body.results) {
+      if (result.applied) {
+        await markPushed(result.id, result.rev);
+        pushed += 1;
+      } else if (result.error) {
+        await markPushRejected(result.id);
+        failed += 1;
+      } else if (result.current) {
+        await markPushed(result.id, result.current.rev, result.current);
+        pushed += 1;
+      } else {
+        failed += 1;
+      }
+    }
+  }
 
-  const records: ClipRecord[] = uploadable.map(({ rev: _rev, serverUpdatedAt: _srv, ...rest }) => rest);
+  // The Protected pass: room rows travel ENCRYPTED or not at
+  // all. Without a vault key on this device they defer (still
+  // dirty, not failures) — the plaintext path above never sees
+  // them, and there is no plaintext fallback.
+  const prot = await pushProtected(tokens, options, deferImages);
+  return {
+    pushed: pushed + prot.pushed,
+    failed: failed + prot.failed,
+    deferred: deferred + prot.deferred,
+  };
+}
+
+/** The blob transfer the protected pass seals through: the
+ *  same presign route ordinary images use, addressed by the
+ *  CIPHERTEXT digest — the route and the bucket only ever see
+ *  ciphertext for a protected clip. */
+function protectedBlobTransfer(tokens: TokenProvider): BlobTransfer {
+  return {
+    async upload(sha256Hex, ext, bytes) {
+      const presign = await presignUpload(sha256Hex, ext, tokens);
+      if (presign.exists || !presign.uploadUrl) return;
+      const buffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      ) as ArrayBuffer;
+      const res = await fetch(presign.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': MIME_BY_EXT[ext] ?? 'application/octet-stream' },
+        body: buffer,
+      });
+      if (!res.ok) throw new Error(`Protected image upload failed (${res.status}).`);
+    },
+    async download(sha256Hex, ext) {
+      const presign = await presignDownload(sha256Hex, ext, tokens);
+      if (!presign.exists || !presign.downloadUrl) return null;
+      const res = await fetch(presign.downloadUrl);
+      if (!res.ok) return null;
+      return new Uint8Array(await res.arrayBuffer());
+    },
+  };
+}
+
+/** Push the Protected-room rows: seal each into its wire form
+ *  (or pass a sealed row / tombstone through), then one batch.
+ *  Mirrors the plain pass's outcome handling, plus the room
+ *  column follows an LWW winner's envelope. */
+async function pushProtected(
+  tokens: TokenProvider,
+  options: PushOptions | undefined,
+  deferImages: boolean,
+): Promise<PushSummary> {
+  const rows = await listPendingProtectedPush();
+  if (rows.length === 0) return { pushed: 0, failed: 0, deferred: 0 };
+  const key = await getStoredVaultKey();
+  const params = await getVaultParams();
+  const transfer = protectedBlobTransfer(tokens);
+  const records: ClipRecord[] = [];
+  let failed = 0;
+  let deferred = 0;
+  for (const { clip, room } of rows) {
+    if (deferImages && !clip.deleted && clip.kind === 'image') {
+      deferred += 1;
+      continue;
+    }
+    try {
+      const outcome = await sealPendingRow(clip, room, key, params, transfer);
+      if (outcome.kind === 'defer') {
+        deferred += 1;
+      } else {
+        const { rev: _rev, serverUpdatedAt: _srv, ...rest } = outcome.record;
+        records.push(rest);
+      }
+    } catch {
+      failed += 1;
+    }
+  }
+  if (records.length === 0) return { pushed: 0, failed, deferred };
   const res = await authedFetch(
     '/sync/push',
     {
@@ -272,6 +396,7 @@ export async function pushPending(
       failed += 1;
     } else if (result.current) {
       await markPushed(result.id, result.current.rev, result.current);
+      await applyWireRoom(result.id, result.current.protected?.room ?? null);
       pushed += 1;
     } else {
       failed += 1;

@@ -6,6 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { VaultGate } from '@/components/vault-gate';
 import { Spacing } from '@/constants/theme';
 import type { TokenProvider } from '@/lib/api';
+import { verifyKeyAgainstStore } from '@/lib/protected-sync';
 import { useVault } from '@/lib/vault';
 import type { LocalClip } from '@/lib/types';
 
@@ -39,7 +40,11 @@ export function PrivateRoom({
     <View style={styles.wrap}>
       <RoomHeader title="Private" onBack={onBack} />
       {vault.status !== 'unlocked' ? (
-        <VaultGate roomName="The Private vault" onUnlocked={onUnlocked} />
+        <VaultGate
+          roomName="The Private vault"
+          onUnlocked={onUnlocked}
+          verifyPassphrase={verifyKeyAgainstStore}
+        />
       ) : (
         <FlatList
           data={clips}
@@ -64,8 +69,8 @@ export function PrivateRoom({
           ListFooterComponent={
             clips.length > 0 ? (
               <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
-                Private clips live behind your vault gate — never in your open history. Video
-                bytes stay on this phone.
+                Private clips sync encrypted under your vault key. Video bytes stay on this
+                phone for now — the clip and its privacy travel, the video itself doesn’t yet.
               </ThemedText>
             ) : undefined
           }

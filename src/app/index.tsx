@@ -27,7 +27,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BoardCoverColors, CardActiveRing, CardColors, FontFamilies, Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { pullAll, pushPending } from '@/lib/api';
+import { presignDownload, pullAll, pushPending } from '@/lib/api';
 import { setScreenCaptureBlocked } from '@/lib/biometrics';
 import {
   captureClipboard,
@@ -57,6 +57,8 @@ import {
 } from '@/lib/db';
 import { relativeTime } from '@/lib/format';
 import { subscribeConnectionChanges } from '@/lib/network';
+import { materializeProtectedClips } from '@/lib/protected-sync';
+import { getStoredVaultKey } from '@/lib/vault-store';
 import { useSession } from '@/lib/session';
 import { isVideoClip, type LocalClip } from '@/lib/types';
 
@@ -213,12 +215,32 @@ export default function GalleryScreen() {
     };
   }, [view]);
 
-  /** Vault unlocked: reload so the room the user just entered
-   *  renders fresh state. (Sealed-row materialization joins
-   *  this hook with the encrypted-sync phase.) */
+  /** Vault unlocked: open any sealed room rows with the key
+   *  (fetching sealed image bytes by their ciphertext address)
+   *  and reload, so the room the user just entered renders its
+   *  contents. Failures stay sealed and masked — never open. */
   const handleUnlocked = useCallback(async () => {
+    try {
+      const key = await getStoredVaultKey();
+      if (key) {
+        await materializeProtectedClips(key, {
+          upload: async () => {
+            // Materialization never uploads.
+          },
+          download: async (sha256Hex, ext) => {
+            const presign = await presignDownload(sha256Hex, ext, tokens);
+            if (!presign.exists || !presign.downloadUrl) return null;
+            const res = await fetch(presign.downloadUrl);
+            return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+          },
+        });
+      }
+    } catch {
+      // A failed materialization leaves rows sealed; the room
+      // still opens and shows them masked.
+    }
     await reload();
-  }, [reload]);
+  }, [tokens, reload]);
 
   /** Open the detail / actions surfaces with the clip's room
    *  resolved (the room is a store column, not a field). */
@@ -298,11 +320,15 @@ export default function GalleryScreen() {
         // lands in its room. Say where it went; don't flash a
         // tile that isn't there.
         await reload();
-        void doSync();
+        const ok = await doSync();
         setNote(
           result.room === 'sensitive'
-            ? 'Saved to your Sensitive room — protected by your vault.'
-            : 'Saved privately to your Vault.',
+            ? ok
+              ? 'Saved to your Sensitive room — synced encrypted ✓'
+              : 'Saved to your Sensitive room — will sync encrypted.'
+            : ok
+              ? 'Saved privately to your Vault — synced encrypted ✓'
+              : 'Saved privately to your Vault.',
         );
       } else {
         // Mockup capture behaviour: the new clip lands at the top
@@ -436,8 +462,12 @@ export default function GalleryScreen() {
             // A detected secret in a share goes to its room,
             // not the open grid — say where it landed.
             await reload();
-            void doSync();
-            setNote('Shared clip saved to your Sensitive room.');
+            const ok = await doSync();
+            setNote(
+              ok
+                ? 'Shared clip saved to your Sensitive room — synced encrypted ✓'
+                : 'Shared clip saved to your Sensitive room.',
+            );
           } else {
             await landOnClip(result.clip.id);
             const ok = await doSync();

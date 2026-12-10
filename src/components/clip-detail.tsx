@@ -328,10 +328,10 @@ export function ClipDetail({
               {clip.pinned ? <MetaRow label="Pinned" value="Yes" /> : null}
               {!isVideoClip(clip) && clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
               {room === 'sensitive' ? (
-                <MetaRow label="Sensitive" value="In the Sensitive room — behind your vault" />
+                <MetaRow label="Sensitive" value="In the Sensitive room — syncs encrypted" />
               ) : null}
               {room === 'private' ? (
-                <MetaRow label="Private" value="In the Private vault — behind your vault" />
+                <MetaRow label="Private" value="In the Private vault — syncs encrypted" />
               ) : null}
               {isVideoClip(clip) ? (
                 <>

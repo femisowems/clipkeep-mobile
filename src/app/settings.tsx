@@ -20,7 +20,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Fonts, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { pullAll, pushPending } from '@/lib/api';
+import { presignDownload, pullAll, pushPending } from '@/lib/api';
 import {
   clearAllHistory,
   countClips,
@@ -40,8 +40,10 @@ import {
   setSyncEnabled,
   setWifiOnlySync,
 } from '@/lib/db';
+import { materializeProtectedClips } from '@/lib/protected-sync';
 import { useSession } from '@/lib/session';
 import { useVault } from '@/lib/vault';
+import { getStoredVaultKey } from '@/lib/vault-store';
 
 /**
  * Which build is actually running. The app version only changes
@@ -151,13 +153,37 @@ export default function SettingsScreen() {
       setVaultNote('The new passphrase needs at least 8 characters.');
       return;
     }
+    // Rotation destroys the old key, so anything still sealed
+    // under it is opened FIRST (with the key this device
+    // holds). A row that can't be opened blocks the change —
+    // rotating anyway would orphan it.
+    const heldKey = await getStoredVaultKey();
+    if (heldKey) {
+      const opened = await materializeProtectedClips(heldKey, {
+        upload: async () => {
+          // Materialization never uploads.
+        },
+        download: async (sha256Hex, ext) => {
+          const presign = await presignDownload(sha256Hex, ext, tokens);
+          if (!presign.exists || !presign.downloadUrl) return null;
+          const res = await fetch(presign.downloadUrl);
+          return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+        },
+      });
+      if (opened.failed > 0) {
+        setVaultNote(
+          'Some protected clips couldn’t be opened with the current key, so the passphrase wasn’t changed — unlock the rooms once, then try again.',
+        );
+        return;
+      }
+    }
     const ok = await vault.changePassphrase(currentPass, newPass);
     if (ok) {
       setCurrentPass('');
       setNewPass('');
       setChangingPass(false);
       setVaultNote(
-        'Passphrase changed. Use the new passphrase when you unlock the rooms on your other devices.',
+        'Passphrase changed. Your protected clips re-seal under the new key as they sync — use the new passphrase on your other devices.',
       );
       void syncNow();
     } else {
@@ -517,10 +543,10 @@ export default function SettingsScreen() {
                 <ThemedText style={styles.rowTitle}>Protected rooms vault</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
                   {vault.status === 'unconfigured'
-                    ? 'Not set up yet — open the Sensitive room or Private vault from the Gallery’s Protected band to create your vault passphrase. Detected secrets are kept in the Sensitive room either way.'
+                    ? 'Not set up yet — open the Sensitive room or Private vault from the Gallery’s Protected band to create your vault passphrase. Detected secrets are kept in the Sensitive room either way; they sync encrypted once the vault exists.'
                     : vault.status === 'unlocked'
-                      ? 'Unlocked right now. Your Sensitive and Private clips live behind this one gate.'
-                      : 'Locked. Your Sensitive and Private clips live behind this one gate.'}
+                      ? 'Unlocked right now. Sensitive and Private clips sync encrypted under your vault key — the cloud only ever holds ciphertext.'
+                      : 'Locked. Sensitive and Private clips sync encrypted under your vault key — the cloud only ever holds ciphertext.'}
                 </ThemedText>
               </View>
               {vault.status !== 'unconfigured' ? (
