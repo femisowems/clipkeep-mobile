@@ -22,6 +22,7 @@ import { ClipDetail, type ClipPatch } from '@/components/clip-detail';
 import { ClipTile } from '@/components/clip-tile';
 import { PrivateRoom } from '@/components/private-room';
 import { ProtectedBand } from '@/components/protected-band';
+import { ProtectedDrawer } from '@/components/protected-drawer';
 import { SensitiveRoom } from '@/components/sensitive-room';
 import { BRAND_ACCENT } from '@/components/sign-in';
 import { ThemedText } from '@/components/themed-text';
@@ -46,6 +47,7 @@ import {
   enforceSensitiveExpiry,
   getClipRoom,
   getHistoryLimit,
+  getProtectedDrawerHintSeen,
   getSwipePrivateHintSeen,
   getSyncEnabled,
   getWifiOnlySync,
@@ -54,6 +56,7 @@ import {
   listExtraBoards,
   listRoomClips,
   mutateClip,
+  setProtectedDrawerHintSeen,
   setSwipePrivateHintSeen,
   type BoardCount,
   type ClipRoom,
@@ -74,6 +77,8 @@ import { isVideoClip, type LocalClip } from '@/lib/types';
  * and clip mutations (pin / board / delete) that sync back out.
  * Roadmap #8 adds the fourth summary card: the Snippets filter.
  */
+
+const AnimatedSafeAreaView = Animated.createAnimatedComponent(SafeAreaView);
 
 const CARD_ALL = CardColors.all;
 const CARD_PINNED = CardColors.pinned;
@@ -114,7 +119,38 @@ export default function GalleryScreen() {
   const [board, setBoard] = useState<string | null>(null);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [snippetsOnly, setSnippetsOnly] = useState(false);
-  const [view, setView] = useState<'grid' | 'boards' | 'sensitive' | 'private'>('grid');
+  const [view, setView] = useState<'grid' | 'boards'>('grid');
+  // Protected navigation (Variation B, Dec 10, 2026): the
+  // rooms live in a full-width drawer pulled from the right
+  // edge (or opened by tapping the Protected band), over a
+  // Gallery that parallaxes back underneath. `progress`
+  // drives both surfaces from the one gesture.
+  const [protectedOpen, setProtectedOpen] = useState(false);
+  const [protectedRoom, setProtectedRoom] = useState<ClipRoom>('sensitive');
+  const [protectedDrawerMounted, setProtectedDrawerMounted] = useState(false);
+  const [protectedDrawerProgress] = useState(() => new Animated.Value(0));
+  const [showProtectedDrawerHint, setShowProtectedDrawerHint] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void getProtectedDrawerHintSeen().then((seen) => {
+      if (!cancelled) setShowProtectedDrawerHint(!seen);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const openProtected = useCallback(
+    (room?: ClipRoom) => {
+      if (room) setProtectedRoom(room);
+      setProtectedOpen(true);
+      if (showProtectedDrawerHint) {
+        setShowProtectedDrawerHint(false);
+        void setProtectedDrawerHintSeen(true);
+      }
+    },
+    [showProtectedDrawerHint],
+  );
+  const closeProtected = useCallback(() => setProtectedOpen(false), []);
   // Protected rooms (Dec 10, 2026): the band's counts and the
   // rooms' clip lists. Room clips are loaded separately from
   // the open library — listClips never returns them.
@@ -228,16 +264,18 @@ export default function GalleryScreen() {
     setPrivateCount(privateTotal);
   }, []);
 
-  // Screenshot / screen-recording block while a room is open
-  // (best effort; the native module arrives with the next
-  // build, and the helper no-ops without it).
+  // Screenshot / screen-recording block while the Protected
+  // drawer is open — or even partly pulled in, when room
+  // content may already be peeking (best effort; the native
+  // module arrives with the next build, and the helper
+  // no-ops without it).
   useEffect(() => {
-    const inRoom = view === 'sensitive' || view === 'private';
+    const inRoom = protectedOpen || protectedDrawerMounted;
     void setScreenCaptureBlocked(inRoom);
     return () => {
       void setScreenCaptureBlocked(false);
     };
-  }, [view]);
+  }, [protectedOpen, protectedDrawerMounted]);
 
   /** Vault unlocked: open any sealed room rows with the key
    *  (fetching sealed image bytes by their ciphertext address)
@@ -364,6 +402,7 @@ export default function GalleryScreen() {
         setSnippetsOnly(false);
         setQuery('');
         setView('grid');
+        setProtectedOpen(false);
         await reload();
         setFreshId(result.clip.id);
         listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -475,6 +514,7 @@ export default function GalleryScreen() {
         setSnippetsOnly(false);
         setQuery('');
         setView('grid');
+        setProtectedOpen(false);
         await reload();
         setFreshId(clipId);
         listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -655,9 +695,36 @@ export default function GalleryScreen() {
   const displayNote =
     note ?? (shareError ? `Couldn't read that share. ${shareError}` : null);
 
+  // The Gallery recedes as the Protected drawer covers it.
+  const galleryTranslateX = protectedDrawerProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -24],
+    extrapolate: 'clamp',
+  });
+  const galleryScale = protectedDrawerProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.965],
+    extrapolate: 'clamp',
+  });
+  const galleryOpacity = protectedDrawerProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.68],
+    extrapolate: 'clamp',
+  });
+
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <AnimatedSafeAreaView
+        accessibilityElementsHidden={protectedOpen}
+        importantForAccessibility={protectedOpen ? 'no-hide-descendants' : 'auto'}
+        style={[
+          styles.safeArea,
+          {
+            opacity: galleryOpacity,
+            transform: [{ translateX: galleryTranslateX }, { scale: galleryScale }],
+          },
+        ]}
+        edges={['top', 'left', 'right']}>
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <Image source={require('@/assets/images/icon.png')} style={styles.logoMark} />
@@ -742,7 +809,7 @@ export default function GalleryScreen() {
           </ThemedView>
         </View>
 
-        {!searchFocused && !searching && view !== 'sensitive' && view !== 'private' ? (
+        {!searchFocused && !searching ? (
           <View style={styles.cards}>
             <SummaryCard
               color={CARD_ALL}
@@ -790,11 +857,11 @@ export default function GalleryScreen() {
           </View>
         ) : null}
 
-        {!searchFocused && !searching && view !== 'sensitive' && view !== 'private' ? (
+        {!searchFocused && !searching ? (
           <ProtectedBand
             sensitiveCount={sensitiveCount}
             privateCount={privateCount}
-            onOpen={(room) => setView(room)}
+            onOpen={openProtected}
           />
         ) : null}
 
@@ -826,24 +893,7 @@ export default function GalleryScreen() {
           </ThemedText>
         ) : null}
 
-        {view === 'sensitive' ? (
-          <SensitiveRoom
-            clips={sensitiveClips}
-            onBack={() => setView('grid')}
-            onOpen={openDetail}
-            onMutate={mutateClipFor}
-            onUnlocked={handleUnlocked}
-          />
-        ) : view === 'private' ? (
-          <PrivateRoom
-            clips={privateClips}
-            tokens={tokens}
-            onBack={() => setView('grid')}
-            onOpen={openDetail}
-            onActions={openActions}
-            onUnlocked={handleUnlocked}
-          />
-        ) : view === 'boards' ? (
+        {view === 'boards' ? (
           <ScrollView contentContainerStyle={styles.boardsList}>
             <View style={styles.boardsHeader}>
               <Pressable onPress={() => setView('grid')} hitSlop={10}>
@@ -1000,7 +1050,41 @@ export default function GalleryScreen() {
             </ThemedText>
           ) : null}
         </View>
-      </SafeAreaView>
+      </AnimatedSafeAreaView>
+
+      <ProtectedDrawer
+        open={protectedOpen}
+        room={protectedRoom}
+        onRoomChange={setProtectedRoom}
+        onOpen={() => openProtected()}
+        onClose={closeProtected}
+        progress={protectedDrawerProgress}
+        sensitiveCount={sensitiveCount}
+        privateCount={privateCount}
+        showHint={showProtectedDrawerHint}
+        backEnabled={!selected && !actionsClip}
+        onMountedChange={setProtectedDrawerMounted}>
+        {protectedRoom === 'sensitive' ? (
+          <SensitiveRoom
+            clips={sensitiveClips}
+            onBack={closeProtected}
+            onOpen={openDetail}
+            onMutate={mutateClipFor}
+            onUnlocked={handleUnlocked}
+            showHeader={false}
+          />
+        ) : (
+          <PrivateRoom
+            clips={privateClips}
+            tokens={tokens}
+            onBack={closeProtected}
+            onOpen={openDetail}
+            onActions={openActions}
+            onUnlocked={handleUnlocked}
+            showHeader={false}
+          />
+        )}
+      </ProtectedDrawer>
 
       <ClipDetail
         clip={selected}
