@@ -58,6 +58,7 @@ import {
 import { relativeTime } from '@/lib/format';
 import { subscribeConnectionChanges } from '@/lib/network';
 import { materializeProtectedClips } from '@/lib/protected-sync';
+import { useVault } from '@/lib/vault';
 import { getStoredVaultKey } from '@/lib/vault-store';
 import { useSession } from '@/lib/session';
 import { isVideoClip, type LocalClip } from '@/lib/types';
@@ -107,6 +108,7 @@ function matchesQuery(clip: LocalClip, query: string): boolean {
 export default function GalleryScreen() {
   const { tokens } = useSession();
   const theme = useTheme();
+  const vault = useVault();
   const [clips, setClips] = useState<LocalClip[]>([]);
   const [boards, setBoards] = useState<BoardCount[]>([]);
   const [pinnedCount, setPinnedCount] = useState(0);
@@ -122,6 +124,12 @@ export default function GalleryScreen() {
   const [protectedOpen, setProtectedOpen] = useState(false);
   const [protectedRoom, setProtectedRoom] = useState<ClipRoom>('sensitive');
   const [protectedDrawerMounted, setProtectedDrawerMounted] = useState(false);
+  // Bumped on every drawer open and used as the room's key:
+  // each open mounts a fresh room/gate, so a typed (or
+  // eye-revealed) passphrase can never survive a close/reopen
+  // cycle — including a reopen that interrupts the close
+  // animation before the drawer unmounts (Dec 10, 2026).
+  const [protectedOpenCount, setProtectedOpenCount] = useState(0);
   const [protectedDrawerProgress] = useState(() => new Animated.Value(0));
   const [showProtectedDrawerHint, setShowProtectedDrawerHint] = useState(false);
   useEffect(() => {
@@ -136,6 +144,7 @@ export default function GalleryScreen() {
   const openProtected = useCallback(
     (room?: ClipRoom) => {
       if (room) setProtectedRoom(room);
+      setProtectedOpenCount((count) => count + 1);
       setProtectedDrawerMounted(true);
       setProtectedOpen(true);
       if (showProtectedDrawerHint) {
@@ -251,6 +260,23 @@ export default function GalleryScreen() {
       void setScreenCaptureBlocked(false);
     };
   }, [protectedOpen, protectedDrawerMounted]);
+
+  // Relock closes any Protected clip surface above the
+  // drawer (Dec 10, 2026): the detail view and actions sheet
+  // render outside the rooms, so without this a room clip
+  // stayed readable after the 60s idle relock or a
+  // background/foreground cycle locked the vault.
+  useEffect(() => {
+    if (vault.status === 'unlocked') return;
+    if (selectedRoom) {
+      setSelected(null);
+      setSelectedRoom(null);
+    }
+    if (actionsRoom) {
+      setActionsClip(null);
+      setActionsRoom(null);
+    }
+  }, [vault.status, selectedRoom, actionsRoom]);
 
   /** Vault unlocked: open any sealed room rows with the key
    *  (fetching sealed image bytes by their ciphertext address)
@@ -985,6 +1011,7 @@ export default function GalleryScreen() {
         onMountedChange={setProtectedDrawerMounted}>
         {protectedRoom === 'sensitive' ? (
           <SensitiveRoom
+            key={`sensitive-${protectedOpenCount}`}
             clips={sensitiveClips}
             onBack={closeProtected}
             onOpen={openDetail}
@@ -994,6 +1021,7 @@ export default function GalleryScreen() {
           />
         ) : (
           <PrivateRoom
+            key={`private-${protectedOpenCount}`}
             clips={privateClips}
             tokens={tokens}
             onBack={closeProtected}

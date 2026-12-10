@@ -1,6 +1,7 @@
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AppState,
   Pressable,
   StyleSheet,
   TextInput,
@@ -21,7 +22,12 @@ import { useTheme } from '@/hooks/use-theme';
  * VaultGate setup/unlock forms and the Settings
  * change-passphrase form so every passphrase field behaves
  * the same. Each field owns its visibility state; the text
- * starts hidden every time the field mounts.
+ * starts hidden every time the field mounts, and re-hides
+ * on blur and on backgrounding — a revealed passphrase must
+ * never sit in plain text on a screen the user has left
+ * (Dec 10, 2026: the eye state otherwise survived drawer
+ * close/reopen and app backgrounding while the field stayed
+ * mounted).
  *
  * `style` styles the bordered row (radius, padding, stretch);
  * `inputStyle` carries the text metrics (font size/family).
@@ -48,6 +54,17 @@ export function PassphraseInput({
   const theme = useTheme();
   const [visible, setVisible] = useState(false);
 
+  // Re-hide when the app leaves the foreground: the field may
+  // stay mounted (drawer, Settings tab) across backgrounding,
+  // and a revealed passphrase must not be waiting in plain
+  // text on return.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') setVisible(false);
+    });
+    return () => subscription.remove();
+  }, []);
+
   return (
     <View style={[styles.wrap, style, { borderColor: theme.border }]}>
       <TextInput
@@ -56,6 +73,7 @@ export function PassphraseInput({
         placeholder={placeholder}
         placeholderTextColor={theme.textSecondary}
         secureTextEntry={!visible}
+        onBlur={() => setVisible(false)}
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType={returnKeyType}
@@ -63,7 +81,7 @@ export function PassphraseInput({
         style={[styles.input, { color: theme.text }, inputStyle]}
       />
       <Pressable
-        onPress={() => setVisible((v) => !v)}
+        onPress={() => setVisible(!visible)}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={visible ? 'Hide passphrase' : 'Show passphrase'}

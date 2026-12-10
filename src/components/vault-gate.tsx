@@ -1,6 +1,13 @@
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet } from 'react-native';
+import { useEffect, useState } from 'react';
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+} from 'react-native';
 
 import { PassphraseInput } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
@@ -47,6 +54,20 @@ export function VaultGate({
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // A typed passphrase never survives backgrounding: the gate
+  // can stay mounted inside the drawer across an app switch,
+  // and the field (revealed or not) must be empty on return.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        setPassphrase('');
+        setConfirm('');
+        setError(null);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const finish = async () => {
     await onUnlocked?.();
@@ -104,11 +125,14 @@ export function VaultGate({
 
   if (vault.status === 'unconfigured') {
     return (
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.wrap}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.scroll}>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.wrap}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
         <SymbolView
           name={{ ios: 'lock.shield', android: 'lock', web: 'lock' }}
           size={44}
@@ -153,16 +177,20 @@ export function VaultGate({
             Create vault
           </ThemedText>
         </Pressable>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     );
   }
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.wrap}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={styles.scroll}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.wrap}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
       <SymbolView
         name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
         size={44}
@@ -203,8 +231,9 @@ export function VaultGate({
       ) : null}
       <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
         <ThemedText type="linkPrimary">Unlock with passphrase</ThemedText>
-      </Pressable>
-    </ScrollView>
+        </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -212,9 +241,15 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   wrap: {
     alignItems: 'center',
+    // Centred in the full-height drawer (Dec 10, 2026): the
+    // gate was top-anchored with a 64pt pad, leaving the
+    // lower half of the locked drawer as dead space. With
+    // flexGrow the column centres when it fits and scrolls
+    // when it doesn't (setup form, keyboard up).
+    justifyContent: 'center',
     gap: Spacing.three,
     paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.six,
+    paddingTop: Spacing.four,
     paddingBottom: Spacing.five,
     flexGrow: 1,
   },
