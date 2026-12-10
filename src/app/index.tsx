@@ -142,6 +142,7 @@ export default function GalleryScreen() {
   const openProtected = useCallback(
     (room?: ClipRoom) => {
       if (room) setProtectedRoom(room);
+      setProtectedDrawerMounted(true);
       setProtectedOpen(true);
       if (showProtectedDrawerHint) {
         setShowProtectedDrawerHint(false);
@@ -1054,6 +1055,7 @@ export default function GalleryScreen() {
 
       <ProtectedDrawer
         open={protectedOpen}
+        mounted={protectedDrawerMounted}
         room={protectedRoom}
         onRoomChange={setProtectedRoom}
         onOpen={() => openProtected()}

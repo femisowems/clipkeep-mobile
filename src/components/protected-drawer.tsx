@@ -57,6 +57,7 @@ function velocityX(track: TouchTrack | null): number {
 
 export function ProtectedDrawer({
   open,
+  mounted,
   room,
   onRoomChange,
   onOpen,
@@ -70,6 +71,7 @@ export function ProtectedDrawer({
   children,
 }: {
   open: boolean;
+  mounted: boolean;
   room: ClipRoom;
   onRoomChange: (room: ClipRoom) => void;
   onOpen: () => void;
@@ -85,7 +87,6 @@ export function ProtectedDrawer({
   const theme = useTheme();
   const vault = useVault();
   const { width } = useWindowDimensions();
-  const [mounted, setMounted] = useState(open);
   const [hintX] = useState(() => new Animated.Value(0));
   const progressRef = useRef(open ? 1 : 0);
   const prevOpenRef = useRef(open);
@@ -100,10 +101,6 @@ export function ProtectedDrawer({
     });
     return () => progress.removeListener(id);
   }, [progress]);
-
-  useEffect(() => {
-    onMountedChange(mounted);
-  }, [mounted, onMountedChange]);
 
   const springTo = useCallback(
     (target: 0 | 1, velocity = 0, done?: () => void) => {
@@ -131,12 +128,11 @@ export function ProtectedDrawer({
     const velocity = pendingVelocityRef.current;
     pendingVelocityRef.current = 0;
     if (open) {
-      setMounted(true);
       springTo(1, velocity);
     } else {
-      springTo(0, velocity, () => setMounted(false));
+      springTo(0, velocity, () => onMountedChange(false));
     }
-  }, [open, springTo]);
+  }, [open, springTo, onMountedChange]);
 
   // Android back closes the drawer instead of leaving the
   // screen. The parent disables this while a clip detail or
@@ -211,7 +207,7 @@ export function ProtectedDrawer({
     },
     onResponderGrant: () => {
       progress.stopAnimation();
-      setMounted(true);
+      onMountedChange(true);
     },
     onResponderMove: (event: GestureResponderEvent) => {
       if (tabTouchRef.current) moveTrack(tabTouchRef.current, event);
@@ -228,12 +224,12 @@ export function ProtectedDrawer({
         pendingVelocityRef.current = (-vx * 1000) / Math.max(width, 1);
         onOpen();
       } else {
-        springTo(0, (-vx * 1000) / Math.max(width, 1), () => setMounted(false));
+        springTo(0, (-vx * 1000) / Math.max(width, 1), () => onMountedChange(false));
       }
     },
     onResponderTerminate: () => {
       tabTouchRef.current = null;
-      if (!open) springTo(0, 0, () => setMounted(false));
+      if (!open) springTo(0, 0, () => onMountedChange(false));
     },
     onResponderTerminationRequest: () => false,
   };
