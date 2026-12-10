@@ -109,8 +109,19 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [biometricsAvailable, setBiometricsAvailable] = useState(false);
   const [pinLockedUntil, setPinLockedUntil] = useState(0);
   const [pinLockoutSecondsLeft, setPinLockoutSecondsLeft] = useState(0);
-  const [prevPinLockedUntil, setPrevPinLockedUntil] = useState(0);
   const deadlineRef = useRef(0);
+
+  // Sets the lockout deadline and its countdown together, in
+  // event/async paths only: a synchronous setState in the
+  // countdown effect trips the hooks lint, and Date.now()
+  // during render trips the purity rule. The effect below
+  // only ticks.
+  const applyPinLockedUntil = useCallback((until: number) => {
+    setPinLockedUntil(until);
+    setPinLockoutSecondsLeft(
+      Math.max(0, Math.ceil((until - Date.now()) / 1000)),
+    );
+  }, []);
 
   const lock = useCallback(() => {
     deadlineRef.current = 0;
@@ -141,13 +152,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       await refreshBiometrics();
       const throttle = await getPinThrottle();
       if (cancelled) return;
-      setPinLockedUntil(throttle.lockedUntil);
+      applyPinLockedUntil(throttle.lockedUntil);
       setStatus(params ? 'locked' : 'unconfigured');
     })();
     return () => {
       cancelled = true;
     };
-  }, [refreshBiometrics]);
+  }, [refreshBiometrics, applyPinLockedUntil]);
 
   // Relock on backgrounding — both rooms, every device. On
   // foregrounding, re-read the parameters: a pull may have
@@ -185,15 +196,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [status, lock]);
 
   // PIN lockout countdown (throttling after wrong attempts).
-  // The initial value is set by render-time adjustment when
-  // the deadline changes — a synchronous setState in the
-  // effect trips the hooks lint (same pattern as #66).
-  if (prevPinLockedUntil !== pinLockedUntil) {
-    setPrevPinLockedUntil(pinLockedUntil);
-    setPinLockoutSecondsLeft(
-      Math.max(0, Math.ceil((pinLockedUntil - Date.now()) / 1000)),
-    );
-  }
+  // applyPinLockedUntil sets the initial seconds-left; this
+  // effect only ticks it down.
   useEffect(() => {
     if (pinLockedUntil <= Date.now()) return;
     const timer = setInterval(() => {
@@ -221,10 +225,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const result = await biometricUnlock('Unlock your Protected rooms');
     if (result !== 'unlocked') return false;
     await resetPinThrottle();
-    setPinLockedUntil(0);
+    applyPinLockedUntil(0);
     beginSession();
     return true;
-  }, [beginSession]);
+  }, [beginSession, applyPinLockedUntil]);
 
   const unlockWithPassphrase = useCallback(
     async (
@@ -238,13 +242,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // the point.
       const throttle = await getPinThrottle();
       if (throttle.lockedUntil > Date.now()) {
-        setPinLockedUntil(throttle.lockedUntil);
+        applyPinLockedUntil(throttle.lockedUntil);
         return 'throttled';
       }
       const key = await deriveVaultKey(passphrase, params.salt, params.iterations);
       const check = await verifyKeyAgainstCheck(key);
       if (check === 'mismatch') {
-        setPinLockedUntil((await recordPinFailure()).lockedUntil);
+        applyPinLockedUntil((await recordPinFailure()).lockedUntil);
         return 'wrong';
       }
       if (check === 'no-check') {
@@ -252,7 +256,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         // vouch for the passphrase. On success, lay the local
         // check value down so later unlocks are local.
         if (!verifyAgainstEnvelope || !(await verifyAgainstEnvelope(key))) {
-          setPinLockedUntil((await recordPinFailure()).lockedUntil);
+          applyPinLockedUntil((await recordPinFailure()).lockedUntil);
           return 'wrong';
         }
         await storeVaultKey(key, params.salt, params.iterations);
@@ -260,12 +264,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         await cacheVaultKey(key);
       }
       await resetPinThrottle();
-      setPinLockedUntil(0);
+      applyPinLockedUntil(0);
       beginSession();
       void refreshBiometrics();
       return 'unlocked';
     },
-    [beginSession, refreshBiometrics],
+    [beginSession, refreshBiometrics, applyPinLockedUntil],
   );
 
   const setupPassphrase = useCallback(
@@ -274,11 +278,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const key = await deriveVaultKey(passphrase, salt, VAULT_KDF_ITERATIONS);
       await storeVaultKey(key, salt, VAULT_KDF_ITERATIONS);
       await resetPinThrottle();
-      setPinLockedUntil(0);
+      applyPinLockedUntil(0);
       beginSession();
       void refreshBiometrics();
     },
-    [beginSession, refreshBiometrics],
+    [beginSession, refreshBiometrics, applyPinLockedUntil],
   );
 
   const changePassphrase = useCallback(
@@ -289,19 +293,19 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // the gate, so it shares the throttle.
       const throttle = await getPinThrottle();
       if (throttle.lockedUntil > Date.now()) {
-        setPinLockedUntil(throttle.lockedUntil);
+        applyPinLockedUntil(throttle.lockedUntil);
         return false;
       }
       const currentKey = await deriveVaultKey(current, params.salt, params.iterations);
       const check = await verifyKeyAgainstCheck(currentKey);
       if (check === 'mismatch') {
-        setPinLockedUntil((await recordPinFailure()).lockedUntil);
+        applyPinLockedUntil((await recordPinFailure()).lockedUntil);
         return false;
       }
       if (check === 'no-check') {
         const stored = await getStoredVaultKey();
         if (!stored || vaultKeyFingerprint(stored) !== vaultKeyFingerprint(currentKey)) {
-          setPinLockedUntil((await recordPinFailure()).lockedUntil);
+          applyPinLockedUntil((await recordPinFailure()).lockedUntil);
           return false;
         }
       }
@@ -312,11 +316,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // push (plaintext rows) — sealed rows were materialized
       // by the caller before rotation.
       await markAllRoomRowsDirty();
+      await resetPinThrottle();
+      applyPinLockedUntil(0);
       beginSession();
       void refreshBiometrics();
       return true;
     },
-    [beginSession, refreshBiometrics],
+    [beginSession, refreshBiometrics, applyPinLockedUntil],
   );
 
   const adoptFromEnvelope = useCallback(
