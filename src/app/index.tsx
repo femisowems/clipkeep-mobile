@@ -280,22 +280,66 @@ export default function GalleryScreen() {
 
   // Share-sheet arrivals (Android intent; a dev-build feature —
   // Expo Go has no share target). Saved through the capture path.
-  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
-  const shareHandled = useRef(false);
+  // Every arrival produces feedback — a share that yields
+  // nothing must never be silent (Dec 10, 2026: an Instagram
+  // profile share appeared to do nothing at all).
+  const {
+    hasShareIntent,
+    shareIntent,
+    resetShareIntent,
+    error: shareError,
+  } = useShareIntent();
+  // Fingerprint of the payload currently being handled — NOT a
+  // one-shot latch. The old boolean ref swallowed every share
+  // after the first in a session: the Gallery never unmounts,
+  // so it never reset, and later shares died with no clip and
+  // no note. The fingerprint only stops the same payload being
+  // processed twice if the plugin delivers it on two channels;
+  // it clears when the intent resets, so a deliberate re-share
+  // of the same link is handled (and deduped) normally.
+  const shareKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!hasShareIntent || shareHandled.current) return;
-    shareHandled.current = true;
+    if (!hasShareIntent) shareKeyRef.current = null;
+  }, [hasShareIntent]);
+  // Native-side rejects (an unresolvable file URI, an action
+  // the plugin doesn't handle) surface as the hook's error —
+  // it is rendered as the capture-bar note whenever no fresher
+  // note is set (see displayNote below), so a dead share is
+  // never silent.
+  useEffect(() => {
+    if (!hasShareIntent) return;
+    // Prefer the raw text: on Android the plugin extracts
+    // webUrl FROM the text, so the text is the fuller payload —
+    // a caption wrapped around a link survives whole, and a
+    // lone URL still classifies as a link in the funnel. webUrl
+    // is the fallback for payloads carrying a URL with no text.
+    const sharedText = shareIntent.text ?? shareIntent.webUrl ?? null;
+    const imageFiles = (shareIntent.files ?? []).filter((f) =>
+      (f.mimeType ?? '').startsWith('image/'),
+    );
+    const shareKey =
+      sharedText ??
+      (imageFiles.length > 0 ? `files:${imageFiles.map((f) => f.path).join('|')}` : 'empty');
+    if (shareKeyRef.current === shareKey) return;
+    shareKeyRef.current = shareKey;
     (async () => {
-      const shared = shareIntent.webUrl ?? shareIntent.text ?? null;
-      const sharedImage = shared
-        ? null
-        : (shareIntent.files?.find((f) => (f.mimeType ?? '').startsWith('image/')) ?? null);
       resetShareIntent();
-      if (shared) {
-        const result = await captureSharedText(shared);
+      // Land like a clipboard capture: filters reset so the new
+      // clip is at the top of the grid, flashing.
+      const landOnClip = async (clipId: string) => {
+        setBoard(null);
+        setPinnedOnly(false);
+        setSnippetsOnly(false);
+        setQuery('');
+        setView('grid');
+        await reload();
+        setFreshId(clipId);
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      };
+      if (sharedText) {
+        const result = await captureSharedText(sharedText);
         if (result.status === 'saved') {
-          await reload();
-          setFreshId(result.clip.id);
+          await landOnClip(result.clip.id);
           const ok = await doSync();
           setNote(
             result.secret
@@ -305,22 +349,51 @@ export default function GalleryScreen() {
                 : 'Shared clip saved on this phone.',
           );
         } else if (result.status === 'duplicate') {
-          setNote("That shared clip is already your newest clip.");
+          setNote('That shared clip is already your newest clip.');
         } else if (result.status === 'excluded') {
           setNote(result.message);
-        }
-      } else if (sharedImage) {
-        const result = await captureSharedImage(sharedImage);
-        if (result.status === 'saved') {
-          await reload();
-          setFreshId(result.clip.id);
-          const ok = await doSync();
-          setNote(ok ? 'Shared image saved and synced ✓' : 'Shared image saved on this phone.');
-        } else if (result.status === 'duplicate') {
-          setNote("That shared image is already your newest clip.");
-        } else if (result.status === 'failed') {
+        } else if (result.status === 'empty') {
+          setNote("That share didn't contain any text ClipKeep can save.");
+        } else {
           setNote(result.message);
         }
+      } else if (imageFiles.length > 0) {
+        let savedClipId: string | null = null;
+        let savedCount = 0;
+        let duplicateCount = 0;
+        let failure: string | null = null;
+        for (const file of imageFiles) {
+          const result = await captureSharedImage(file);
+          if (result.status === 'saved') {
+            savedCount += 1;
+            savedClipId = result.clip.id;
+          } else if (result.status === 'duplicate') {
+            duplicateCount += 1;
+          } else if (result.status === 'failed') {
+            failure = result.message;
+          }
+        }
+        if (savedClipId) await landOnClip(savedClipId);
+        if (savedCount > 0) {
+          const ok = await doSync();
+          setNote(
+            savedCount > 1
+              ? ok
+                ? `${savedCount} shared images saved and synced ✓`
+                : `${savedCount} shared images saved on this phone.`
+              : ok
+                ? 'Shared image saved and synced ✓'
+                : 'Shared image saved on this phone.',
+          );
+        } else if (duplicateCount > 0) {
+          setNote('That shared image is already your newest clip.');
+        } else if (failure) {
+          setNote(failure);
+        } else {
+          setNote("Those shared images didn't contain anything ClipKeep can save.");
+        }
+      } else {
+        setNote("Couldn't read that share — ClipKeep can save text, links, and images.");
       }
     })();
   }, [hasShareIntent, shareIntent, resetShareIntent, reload, doSync]);
@@ -396,6 +469,12 @@ export default function GalleryScreen() {
   }, [clips, board, pinnedOnly, snippetsOnly, query]);
 
   const searching = query.trim().length > 0;
+
+  // What the capture bar shows: the latest action note, or —
+  // while none is set — a share the native side rejected (the
+  // share hook's error), so a dead share is never silent.
+  const displayNote =
+    note ?? (shareError ? `Couldn't read that share. ${shareError}` : null);
 
   return (
     <ThemedView style={styles.container}>
@@ -726,9 +805,9 @@ export default function GalleryScreen() {
         )}
 
         <View style={styles.captureBar}>
-          {note ? (
+          {displayNote ? (
             <ThemedText type="small" themeColor="textSecondary" style={styles.note}>
-              {note}
+              {displayNote}
             </ThemedText>
           ) : null}
           <Pressable
