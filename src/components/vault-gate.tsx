@@ -1,8 +1,15 @@
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet } from 'react-native';
+import { useEffect, useState } from 'react';
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+} from 'react-native';
 
-import { PassphraseInput } from '@/components/passphrase-input';
+import { isValidPin, PassphraseInput, PIN_MIN_LENGTH } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -47,6 +54,25 @@ export function VaultGate({
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Vaults created before the PIN switch (Dec 10, 2026) open
+  // with their old text passphrase until it is changed to a
+  // PIN in Settings — the unlock field can switch back to
+  // free text so nobody is locked out.
+  const [legacyEntry, setLegacyEntry] = useState(false);
+
+  // A typed passphrase never survives backgrounding: the gate
+  // can stay mounted inside the drawer across an app switch,
+  // and the field (revealed or not) must be empty on return.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        setPassphrase('');
+        setConfirm('');
+        setError(null);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const finish = async () => {
     await onUnlocked?.();
@@ -62,8 +88,8 @@ export function VaultGate({
     } else {
       setError(
         vault.biometricsReady
-          ? 'Biometric unlock didn’t go through — use your vault passphrase.'
-          : 'Biometrics aren’t available here yet — use your vault passphrase.',
+          ? 'Biometric unlock didn’t go through — use your vault PIN.'
+          : 'Biometrics aren’t available here yet — use your vault PIN.',
       );
     }
   };
@@ -78,13 +104,17 @@ export function VaultGate({
       setPassphrase('');
       await finish();
     } else {
-      setError('That passphrase doesn’t open this vault.');
+      setError(
+        legacyEntry
+          ? 'That passphrase doesn’t open this vault.'
+          : 'That PIN doesn’t open this vault.',
+      );
     }
   };
 
   const setup = async () => {
-    if (!passphrase) {
-      setError('Enter a passphrase — it protects everything in both rooms.');
+    if (!isValidPin(passphrase)) {
+      setError(`Choose a PIN of at least ${PIN_MIN_LENGTH} numbers.`);
       return;
     }
     if (passphrase !== confirm) {
@@ -104,33 +134,42 @@ export function VaultGate({
 
   if (vault.status === 'unconfigured') {
     return (
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.wrap}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.scroll}>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.wrap}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
         <SymbolView
           name={{ ios: 'lock.shield', android: 'lock', web: 'lock' }}
           size={44}
           tintColor={theme.primary}
         />
-        <ThemedText style={styles.title}>Set up your vault</ThemedText>
+        <ThemedText style={styles.title}>Set up your vault PIN</ThemedText>
         <ThemedText type="small" themeColor="textSecondary" style={styles.body}>
-          {roomName} lives behind a vault passphrase. The passphrase derives the encryption key
-          on this device — it is never sent anywhere, and the same passphrase unlocks your
-          Protected rooms on your other devices. There is no recovery if you forget it.
+          {roomName} lives behind a vault PIN. This one-time setup is what creates the
+          encryption key on this device — the PIN is never sent anywhere, and the same PIN
+          unlocks your Protected rooms on your other devices.
+          {vault.biometricsAvailable
+            ? ' After this, biometrics unlock the rooms day to day; the PIN is only asked for on a new device or when biometrics can’t be used.'
+            : ''}{' '}
+          There is no recovery if you forget it.
         </ThemedText>
         <PassphraseInput
           value={passphrase}
           onChangeText={setPassphrase}
-          placeholder="Vault passphrase"
+          placeholder={`PIN (at least ${PIN_MIN_LENGTH} numbers)`}
+          pin
           style={styles.input}
           inputStyle={styles.inputText}
         />
         <PassphraseInput
           value={confirm}
           onChangeText={setConfirm}
-          placeholder="Repeat it"
+          placeholder="Repeat the PIN"
+          pin
           style={styles.input}
           inputStyle={styles.inputText}
           returnKeyType="done"
@@ -150,19 +189,23 @@ export function VaultGate({
             (pressed || busy) && styles.pressed,
           ]}>
           <ThemedText style={[styles.primaryLabel, { color: theme.onPrimary }]}>
-            Create vault
+            Create vault PIN
           </ThemedText>
         </Pressable>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     );
   }
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.wrap}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={styles.scroll}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.wrap}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
       <SymbolView
         name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
         size={44}
@@ -170,8 +213,8 @@ export function VaultGate({
       />
       <ThemedText style={styles.title}>{roomName} is locked</ThemedText>
       <ThemedText type="small" themeColor="textSecondary" style={styles.body}>
-        One unlock opens both Protected rooms. They lock again when you leave the app or after
-        a minute idle.
+        One unlock opens both Protected rooms — biometrics, or your vault PIN. They lock
+        again when you leave the app or after a minute idle.
       </ThemedText>
       {vault.biometricsReady ? (
         <Pressable
@@ -190,7 +233,8 @@ export function VaultGate({
       <PassphraseInput
         value={passphrase}
         onChangeText={setPassphrase}
-        placeholder="Vault passphrase"
+        placeholder={legacyEntry ? 'Vault passphrase' : 'Vault PIN'}
+        pin={!legacyEntry}
         style={styles.input}
         inputStyle={styles.inputText}
         returnKeyType="done"
@@ -201,10 +245,24 @@ export function VaultGate({
           {error}
         </ThemedText>
       ) : null}
-      <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
-        <ThemedText type="linkPrimary">Unlock with passphrase</ThemedText>
-      </Pressable>
-    </ScrollView>
+        <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
+          <ThemedText type="linkPrimary">
+            {legacyEntry ? 'Unlock with passphrase' : 'Unlock with PIN'}
+          </ThemedText>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            setLegacyEntry((legacy) => !legacy);
+            setPassphrase('');
+            setError(null);
+          }}
+          hitSlop={8}>
+          <ThemedText type="small" themeColor="textSecondary">
+            {legacyEntry ? 'Use a PIN instead' : 'Older text passphrase? Enter it instead'}
+          </ThemedText>
+        </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -212,9 +270,15 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   wrap: {
     alignItems: 'center',
+    // Centred in the full-height drawer (Dec 10, 2026): the
+    // gate was top-anchored with a 64pt pad, leaving the
+    // lower half of the locked drawer as dead space. With
+    // flexGrow the column centres when it fits and scrolls
+    // when it doesn't (setup form, keyboard up).
+    justifyContent: 'center',
     gap: Spacing.three,
     paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.six,
+    paddingTop: Spacing.four,
     paddingBottom: Spacing.five,
     flexGrow: 1,
   },
