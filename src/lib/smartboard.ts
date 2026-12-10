@@ -27,13 +27,75 @@
  * directly.
  */
 
-const STRIP_RE = /[\p{Extended_Pictographic}\p{S}\uFE0F\u200D\u20E3]/gu;
+/**
+ * Emoji/symbol stripping by explicit code-point ranges — NOT
+ * a `\p{Extended_Pictographic}` regex. Hermes (the standalone
+ * build's JS engine) has a documented history of throwing
+ * `SyntaxError: Invalid RegExp` on that property escape, the
+ * RN Babel preset does not lower `\p{...}` escapes, and this
+ * module is evaluated at launch (capture.ts ← the Gallery) —
+ * so the regex form risks the whole bundle failing to
+ * evaluate and the app hanging on the splash screen, while
+ * the same code runs fine in Expo Go. Ranges below cover the
+ * pictograph/emoji blocks and the symbol blocks the old
+ * `\p{Extended_Pictographic}\p{S}` pair stripped.
+ */
+function isStrippedCodePoint(cp: number): boolean {
+  return (
+    // Joiners, keycap, variation selectors.
+    cp === 0x200d ||
+    cp === 0x20e3 ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    // Pictographs / emoticons / transport / supplemental /
+    // extended-A / legacy-computing symbols (skin tones too).
+    (cp >= 0x1f000 && cp <= 0x1fbff) ||
+    // Misc symbols, dingbats, misc technical, stars/arrows.
+    (cp >= 0x2300 && cp <= 0x23ff) ||
+    (cp >= 0x2600 && cp <= 0x27bf) ||
+    (cp >= 0x2b00 && cp <= 0x2bff) ||
+    // Arrows, math operators, letterlike symbols, currency.
+    (cp >= 0x2100 && cp <= 0x214f) ||
+    (cp >= 0x2190 && cp <= 0x22ff) ||
+    (cp >= 0x20a0 && cp <= 0x20bf) ||
+    // Extended-pictographic singles outside those blocks.
+    cp === 0x203c ||
+    cp === 0x2049 ||
+    cp === 0x2934 ||
+    cp === 0x2935 ||
+    cp === 0x3030 ||
+    cp === 0x303d ||
+    cp === 0x3297 ||
+    cp === 0x3299 ||
+    // Latin-1 symbols (¢£¤¥¦ © ® °± × ÷).
+    (cp >= 0x00a2 && cp <= 0x00a6) ||
+    cp === 0x00a9 ||
+    cp === 0x00ae ||
+    cp === 0x00b0 ||
+    cp === 0x00b1 ||
+    cp === 0x00d7 ||
+    cp === 0x00f7 ||
+    // ASCII symbols ($ + < = > ^ ` | ~).
+    cp === 0x24 ||
+    cp === 0x2b ||
+    cp === 0x3c ||
+    cp === 0x3d ||
+    cp === 0x3e ||
+    cp === 0x5e ||
+    cp === 0x60 ||
+    cp === 0x7c ||
+    cp === 0x7e
+  );
+}
 
 /** A board name's match key: emoji/symbols removed, case
  *  folded, whitespace collapsed and trimmed. Applied to
  *  board names and to plain source-app names alike. */
 export function normalizeBoardKey(name: string): string {
-  return name.replace(STRIP_RE, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  let stripped = '';
+  for (const ch of name) {
+    if (!isStrippedCodePoint(ch.codePointAt(0) ?? 0)) stripped += ch;
+  }
+  return stripped.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 const SECOND_LEVEL_SUFFIXES = new Set([
