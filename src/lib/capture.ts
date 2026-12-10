@@ -247,9 +247,7 @@ function sameContent(a: ClipRecord, b: ClipRecord): boolean {
  *  the open grid entirely; the pre-rooms "stay on this phone"
  *  toggle is retired, because protected clips now sync
  *  encrypted), and a capture marked private is born into its
- *  kind's room. A clip born in the open grid (no room) with
- *  no board is Smart-Board filed under an existing board its
- *  source names. Then the history limit trims the oldest
+ *  kind's room. Then the history limit trims the oldest
  *  unpinned clips. Detection only sees text; an image's bytes
  *  carry nothing to scan. */
 export async function saveRecord(
@@ -283,15 +281,15 @@ export async function saveRecord(
   // exempt (a detected secret, or a capture marked
   // private): they leave the open grid entirely, and filing
   // one into a board would surface it there.
-  let board = record.board;
-  if (room === null && board === null) {
-    board = smartBoardAssignment(null, {
+  if (room === null && record.board === null) {
+    const assigned = smartBoardAssignment(null, {
       sourceApp: record.sourceApp,
       sourceId: record.sourceId,
       text: record.text,
     }, await knownBoardNames());
+    if (assigned) record.board = assigned;
   }
-  const stored: StoredClip = { ...record, board, rev: 0, serverUpdatedAt: 0 };
+  const stored: StoredClip = { ...record, rev: 0, serverUpdatedAt: 0 };
   await insertLocalClip(stored, { room });
   try {
     await enforceHistoryLimit(await getHistoryLimit());
@@ -479,6 +477,20 @@ export async function captureSharedVideo(
     }
     const durationMs = await readVideoDurationMs(dest.uri);
     const now = nowSeconds();
+    const clip: VideoClip = {
+      schema: 1,
+      id,
+      kind: 'video',
+      video: { file: storedName, name, size, durationMs: durationMs ?? undefined },
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
+      board: null,
+      origin: { deviceId: await deviceId(), platform: Platform.OS },
+      deleted: false,
+      rev: 0,
+      serverUpdatedAt: 0,
+    };
     // A video marked private is born into the Private room:
     // the room column moves it out of the open grid into the
     // Vault. Its bytes stay phone-only this pass (video clips
@@ -490,23 +502,9 @@ export async function captureSharedVideo(
     // no source identity and its name is display text, so in
     // practice the matcher rarely fires here — the rule is
     // uniform anyway). The board is local, like the clip.
-    const board = room === null
-      ? await smartBoardAssignment(null, { text: name }, await knownBoardNames())
-      : null;
-    const clip: VideoClip = {
-      schema: 1,
-      id,
-      kind: 'video',
-      video: { file: storedName, name, size, durationMs: durationMs ?? undefined },
-      createdAt: now,
-      updatedAt: now,
-      pinned: false,
-      board,
-      origin: { deviceId: await deviceId(), platform: Platform.OS },
-      deleted: false,
-      rev: 0,
-      serverUpdatedAt: 0,
-    };
+    if (room === null) {
+      clip.board = await smartBoardAssignment(null, { text: name }, await knownBoardNames());
+    }
     await insertLocalClip(clip, { room });
     try {
       await enforceHistoryLimit(await getHistoryLimit());
