@@ -11,12 +11,15 @@ import {
   getSkipDuplicates,
   insertLocalClip,
   latestClip,
+  listBoards,
+  listExtraBoards,
   listPendingPush,
   rewriteClipPayload,
   type ClipRoom,
 } from './db';
 import { formatBytes, isHexColor } from './format';
 import { detectSecret } from './secrets';
+import { smartBoardAssignment } from './smartboard';
 import { isVideoClip, type ClipRecord, type LocalClip, type StoredClip, type VideoClip } from './types';
 import {
   MAX_VIDEO_BYTES,
@@ -57,6 +60,14 @@ function roomForCapture(record: ClipRecord, protect: boolean, secret: boolean): 
   if (secret) return 'sensitive';
   if (!protect) return null;
   return record.kind === 'image' || record.kind === 'file' ? 'private' : 'sensitive';
+}
+
+/** The board names Smart Boards may file under: boards clips
+ *  already carry (the only ones other devices can have) plus
+ *  the empty boards created on this phone. */
+async function knownBoardNames(): Promise<string[]> {
+  const [boards, extras] = await Promise.all([listBoards(), listExtraBoards()]);
+  return [...boards.map((b) => b.name), ...extras];
 }
 
 function nowSeconds(): number {
@@ -263,6 +274,21 @@ export async function saveRecord(
     }
   }
   const room = roomForCapture(record, options?.protect ?? false, secret);
+  // Smart Boards (Dec 10, 2026): a clip born in the open
+  // grid with no board takes the existing board its source
+  // names — the assignment is the record's board field, so
+  // it syncs like any manual filing. Room-born clips are
+  // exempt (a detected secret, or a capture marked
+  // private): they leave the open grid entirely, and filing
+  // one into a board would surface it there.
+  if (room === null && record.board === null) {
+    const assigned = smartBoardAssignment(null, {
+      sourceApp: record.sourceApp,
+      sourceId: record.sourceId,
+      text: record.text,
+    }, await knownBoardNames());
+    if (assigned) record.board = assigned;
+  }
   const stored: StoredClip = { ...record, rev: 0, serverUpdatedAt: 0 };
   await insertLocalClip(stored, { room });
   try {
@@ -471,6 +497,14 @@ export async function captureSharedVideo(
     // are not sync records) — the room marks the intent and
     // the gate; only the bytes don't travel yet.
     const room: ClipRoom | null = options?.protect ? 'private' : null;
+    // Smart Boards: an open-grid video takes the board its
+    // source names, same as any clip (a video record carries
+    // no source identity and its name is display text, so in
+    // practice the matcher rarely fires here — the rule is
+    // uniform anyway). The board is local, like the clip.
+    if (room === null) {
+      clip.board = await smartBoardAssignment(null, { text: name }, await knownBoardNames());
+    }
     await insertLocalClip(clip, { room });
     try {
       await enforceHistoryLimit(await getHistoryLimit());
