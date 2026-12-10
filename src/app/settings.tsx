@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Image,
   Linking,
   Platform,
@@ -101,6 +102,19 @@ export default function SettingsScreen() {
   const [changingPass, setChangingPass] = useState(false);
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass] = useState('');
+
+  // Typed vault PINs never survive backgrounding (the
+  // Settings tab stays mounted): the change form is empty
+  // on return, revealed or not.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        setCurrentPass('');
+        setNewPass('');
+      }
+    });
+    return () => subscription.remove();
+  }, []);
   const [vaultNote, setVaultNote] = useState<string | null>(null);
   const [historyLimit, setHistoryLimitState] = useState(0);
   const [deleting, setDeleting] = useState(false);
@@ -151,6 +165,8 @@ export default function SettingsScreen() {
 
   const applyPassphraseChange = async () => {
     if (!isValidPin(newPass)) {
+      setCurrentPass('');
+      setNewPass('');
       setVaultNote(`Choose a new PIN of at least ${PIN_MIN_LENGTH} numbers.`);
       return;
     }
@@ -172,6 +188,8 @@ export default function SettingsScreen() {
         },
       });
       if (opened.failed > 0) {
+        setCurrentPass('');
+        setNewPass('');
         setVaultNote(
           'Some protected clips couldn’t be opened with the current key, so the PIN wasn’t changed — unlock the rooms once, then try again.',
         );
@@ -188,6 +206,8 @@ export default function SettingsScreen() {
       );
       void syncNow();
     } else {
+      setCurrentPass('');
+      setNewPass('');
       setVaultNote('The current PIN/passphrase didn’t check out — nothing was changed.');
     }
   };
