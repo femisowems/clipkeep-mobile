@@ -22,8 +22,12 @@ import { useVault } from '@/lib/vault';
  * drawer. A visible tab, inset from the extreme right edge so
  * Android's system back gesture keeps the outermost strip,
  * pulls the Protected area across the whole screen while the
- * Gallery parallaxes back underneath. The Protected band's
- * tap entries open the same drawer to a chosen room.
+ * Gallery parallaxes back underneath. The slim strip's tap
+ * entries open the same drawer to a chosen room. Whether
+ * the tab shows at all is the Settings → Privacy →
+ * Protected access choice; when it shows, it can be dragged
+ * up/down along the edge to reposition (persisted), while a
+ * horizontal pull still opens — movement axis decides.
  *
  * This component is navigation only: the room passed as
  * `children` owns the gate and interior exactly as shipped.
@@ -40,6 +44,11 @@ type TouchTrack = {
 };
 
 const FLICK_VELOCITY = 0.45; // px/ms
+const TAB_HEIGHT = 96;
+/** Travel bounds for the movable tab: below the Gallery
+ *  header, above the integrated bar overlay. */
+const TAB_MIN_TOP = 110;
+const TAB_BOTTOM_CLEARANCE = 216; // bar overlay + tab + margin
 
 function rubberBand(progress: number): number {
   if (progress < 0) return progress * 0.18;
@@ -66,6 +75,9 @@ export function ProtectedDrawer({
   sensitiveCount,
   privateCount,
   showHint,
+  showEdgeTab,
+  edgeTabPosition,
+  onEdgeTabPositionChange,
   backEnabled,
   onMountedChange,
   children,
@@ -80,20 +92,50 @@ export function ProtectedDrawer({
   sensitiveCount: number;
   privateCount: number;
   showHint: boolean;
+  /** Settings → Privacy → Protected access: false hides the
+   *  tab entirely (strip-only / none). The drawer itself is
+   *  unaffected — other doors still open it. */
+  showEdgeTab: boolean;
+  /** Tab top edge as a fraction of window height. */
+  edgeTabPosition: number;
+  onEdgeTabPositionChange: (fraction: number) => void;
   backEnabled: boolean;
   onMountedChange: (mounted: boolean) => void;
   children: ReactNode;
 }) {
   const theme = useTheme();
   const vault = useVault();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [hintX] = useState(() => new Animated.Value(0));
+  const initialTabTop = Math.max(
+    TAB_MIN_TOP,
+    Math.min(height - TAB_BOTTOM_CLEARANCE, edgeTabPosition * height),
+  );
+  const [tabTop] = useState(() => new Animated.Value(initialTabTop));
   const progressRef = useRef(open ? 1 : 0);
   const prevOpenRef = useRef(open);
   const pendingVelocityRef = useRef(0);
   const tabTouchRef = useRef<TouchTrack | null>(null);
+  const tabModeRef = useRef<'open' | 'move' | null>(null);
+  const tabTopRef = useRef(initialTabTop);
+  const tabDragStartTopRef = useRef(0);
   const drawerTouchRef = useRef<TouchTrack | null>(null);
   const suppressTabTapUntilRef = useRef(0);
+
+  const clampTabTop = useCallback(
+    (top: number) =>
+      Math.max(TAB_MIN_TOP, Math.min(height - TAB_BOTTOM_CLEARANCE, top)),
+    [height],
+  );
+
+  // Keep the tab at its persisted position (and follow
+  // rotation/resize) whenever it isn't being dragged.
+  useEffect(() => {
+    if (tabModeRef.current === 'move') return;
+    const top = clampTabTop(edgeTabPosition * height);
+    tabTopRef.current = top;
+    tabTop.setValue(top);
+  }, [edgeTabPosition, height, clampTabTop, tabTop]);
 
   useEffect(() => {
     const id = progress.addListener(({ value }) => {
@@ -150,7 +192,7 @@ export function ProtectedDrawer({
   // One-time nudge: the tab breathes left until the drawer
   // has been opened once (the parent persists that fact).
   useEffect(() => {
-    if (!showHint || open) return;
+    if (!showHint || !showEdgeTab || open) return;
     const nudge = Animated.loop(
       Animated.sequence([
         Animated.delay(700),
@@ -164,7 +206,7 @@ export function ProtectedDrawer({
       nudge.stop();
       hintX.setValue(0);
     };
-  }, [showHint, open, hintX]);
+  }, [showHint, showEdgeTab, open, hintX]);
 
   const beginTrack = (event: GestureResponderEvent): TouchTrack => {
     const { pageX, pageY } = event.nativeEvent;
@@ -195,27 +237,63 @@ export function ProtectedDrawer({
     return Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.35;
   };
 
+  // The tab has two gestures, decided by movement axis on
+  // the first clear travel: horizontal-left pulls the
+  // drawer open; vertical drags the tab itself up/down the
+  // edge to reposition it (persisted on release). Capture
+  // phase so a vertical reposition never scrolls the
+  // Gallery underneath; taps are untouched either way.
   const tabResponderProps = {
     onTouchStart: (event: GestureResponderEvent) => {
       tabTouchRef.current = beginTrack(event);
+      tabModeRef.current = null;
     },
-    onMoveShouldSetResponder: (event: GestureResponderEvent) => {
+    onMoveShouldSetResponderCapture: (event: GestureResponderEvent) => {
       const track = tabTouchRef.current;
       if (!track || open) return false;
       const dx = event.nativeEvent.pageX - track.x;
-      return dx < -8 && isHorizontal(track, event);
+      const dy = event.nativeEvent.pageY - track.y;
+      if (dx < -8 && isHorizontal(track, event)) {
+        tabModeRef.current = 'open';
+        return true;
+      }
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+        tabModeRef.current = 'move';
+        return true;
+      }
+      return false;
     },
     onResponderGrant: () => {
+      if (tabModeRef.current === 'move') {
+        tabDragStartTopRef.current = tabTopRef.current;
+        return;
+      }
       progress.stopAnimation();
       onMountedChange(true);
     },
     onResponderMove: (event: GestureResponderEvent) => {
-      if (tabTouchRef.current) moveTrack(tabTouchRef.current, event);
+      const track = tabTouchRef.current;
+      if (!track) return;
+      if (tabModeRef.current === 'move') {
+        const dy = event.nativeEvent.pageY - track.y;
+        const top = clampTabTop(tabDragStartTopRef.current + dy);
+        tabTopRef.current = top;
+        tabTop.setValue(top);
+        return;
+      }
+      moveTrack(track, event);
     },
     onResponderRelease: (event: GestureResponderEvent) => {
       const track = tabTouchRef.current;
+      const mode = tabModeRef.current;
       tabTouchRef.current = null;
+      tabModeRef.current = null;
       if (!track) return;
+      if (mode === 'move') {
+        suppressTabTapUntilRef.current = Date.now() + 350;
+        onEdgeTabPositionChange(tabTopRef.current / Math.max(height, 1));
+        return;
+      }
       const { dx, raw } = moveTrack(track, event);
       if (Math.abs(dx) > 10) suppressTabTapUntilRef.current = Date.now() + 350;
       const vx = velocityX(track);
@@ -228,10 +306,26 @@ export function ProtectedDrawer({
       }
     },
     onResponderTerminate: () => {
+      const mode = tabModeRef.current;
       tabTouchRef.current = null;
+      tabModeRef.current = null;
+      if (mode === 'move') {
+        // Interrupted reposition: back to the persisted spot.
+        const top = clampTabTop(edgeTabPosition * height);
+        tabTopRef.current = top;
+        tabTop.setValue(top);
+        return;
+      }
       if (!open) springTo(0, 0, () => onMountedChange(false));
     },
     onResponderTerminationRequest: () => false,
+  };
+
+  const moveTabByAccessibility = (deltaFraction: number) => {
+    const top = clampTabTop(tabTopRef.current + deltaFraction * height);
+    tabTopRef.current = top;
+    tabTop.setValue(top);
+    onEdgeTabPositionChange(top / Math.max(height, 1));
   };
 
   const drawerResponderProps = {
@@ -424,43 +518,59 @@ export function ProtectedDrawer({
         </Animated.View>
       ) : null}
 
-      <Animated.View
-        pointerEvents={open ? 'none' : 'auto'}
-        style={[
-          styles.edgeTabWrap,
-          { opacity: tabOpacity, transform: [{ translateX: tabTranslateX }] },
-        ]}>
-        <Animated.View style={{ transform: [{ translateX: hintX }] }}>
-          <View {...tabResponderProps}>
-            <Pressable
-              onPress={() => {
-                if (Date.now() < suppressTabTapUntilRef.current) return;
-                onOpen();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Open Protected"
-              accessibilityHint="Pull left or tap to open your Sensitive and Private rooms"
-              accessibilityElementsHidden={open}
-              importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}
-              style={({ pressed }) => [styles.edgeTab, pressed && styles.pressed]}>
-              <SymbolView
-                name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
-                size={15}
-                tintColor="#E8C476"
-              />
-              <SymbolView
-                name={
-                  locked
-                    ? { ios: 'lock.fill', android: 'lock', web: 'lock' }
-                    : { ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }
-                }
-                size={16}
-                tintColor="#F3EDE2"
-              />
-            </Pressable>
-          </View>
+      {showEdgeTab ? (
+        <Animated.View
+          pointerEvents={open ? 'none' : 'auto'}
+          style={[
+            styles.edgeTabWrap,
+            {
+              opacity: tabOpacity,
+              transform: [{ translateX: tabTranslateX }, { translateY: tabTop }],
+            },
+          ]}>
+          <Animated.View style={{ transform: [{ translateX: hintX }] }}>
+            <View {...tabResponderProps}>
+              <Pressable
+                onPress={() => {
+                  if (Date.now() < suppressTabTapUntilRef.current) return;
+                  onOpen();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open Protected"
+                accessibilityHint="Pull left or tap to open your Sensitive and Private rooms. Drag up or down to move this tab."
+                accessibilityActions={[
+                  { name: 'moveUp', label: 'Move tab up' },
+                  { name: 'moveDown', label: 'Move tab down' },
+                ]}
+                onAccessibilityAction={(event) => {
+                  if (event.nativeEvent.actionName === 'moveUp') {
+                    moveTabByAccessibility(-0.08);
+                  } else if (event.nativeEvent.actionName === 'moveDown') {
+                    moveTabByAccessibility(0.08);
+                  }
+                }}
+                accessibilityElementsHidden={open}
+                importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}
+                style={({ pressed }) => [styles.edgeTab, pressed && styles.pressed]}>
+                <SymbolView
+                  name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+                  size={15}
+                  tintColor="#E8C476"
+                />
+                <SymbolView
+                  name={
+                    locked
+                      ? { ios: 'lock.fill', android: 'lock', web: 'lock' }
+                      : { ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }
+                  }
+                  size={16}
+                  tintColor="#F3EDE2"
+                />
+              </Pressable>
+            </View>
+          </Animated.View>
         </Animated.View>
-      </Animated.View>
+      ) : null}
     </>
   );
 }
@@ -542,13 +652,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     // Inset from the extreme edge: Android's back gesture
     // keeps the outermost strip; this tab owns the pull.
+    // Vertical position is the translateY (draggable,
+    // persisted as a fraction of window height).
     right: 12,
-    top: '38%',
+    top: 0,
     zIndex: 30,
   },
   edgeTab: {
     width: 34,
-    height: 96,
+    height: TAB_HEIGHT,
     borderRadius: 17,
     borderWidth: 1,
     borderColor: 'rgba(232,196,118,0.45)',

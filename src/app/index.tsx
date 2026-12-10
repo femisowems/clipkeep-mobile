@@ -27,7 +27,7 @@ import {
   type FilterKind,
 } from '@/components/kind-filter-sheet';
 import { PrivateRoom } from '@/components/private-room';
-import { ProtectedBand } from '@/components/protected-band';
+import { ProtectedStrip } from '@/components/protected-band';
 import { ProtectedDrawer } from '@/components/protected-drawer';
 import { SensitiveRoom } from '@/components/sensitive-room';
 import { BRAND_ACCENT } from '@/components/sign-in';
@@ -50,9 +50,11 @@ import {
   countPendingPush,
   countPinned,
   countRoomClips,
+  EDGE_TAB_DEFAULT_POSITION,
   enforceHistoryLimit,
   enforceSensitiveExpiry,
   getClipRoom,
+  getEdgeTabPosition,
   getHistoryLimit,
   getProtectedDrawerHintSeen,
   getSummaryCardStyle,
@@ -63,6 +65,7 @@ import {
   listExtraBoards,
   listRoomClips,
   mutateClip,
+  setEdgeTabPosition,
   setProtectedDrawerHintSeen,
   type BoardCount,
   type ClipRoom,
@@ -134,7 +137,7 @@ export default function GalleryScreen() {
   const [view, setView] = useState<'grid' | 'boards'>('grid');
   // Protected navigation (Variation B, Dec 10, 2026): the
   // rooms live in a full-width drawer pulled from the right
-  // edge (or opened by tapping the Protected band), over a
+  // edge (or opened by tapping the Protected strip), over a
   // Gallery that parallaxes back underneath. `progress`
   // drives both surfaces from the one gesture.
   const [protectedOpen, setProtectedOpen] = useState(false);
@@ -165,6 +168,30 @@ export default function GalleryScreen() {
       cancelled = true;
     };
   }, []);
+  // Protected access (Variation A + Settings choice): which
+  // Gallery doors show. The choice lives in VaultProvider so
+  // a Settings change applies here immediately; 'none'
+  // still leaves Settings → Privacy → Open Protected.
+  const showProtectedStrip =
+    vault.protectedAccess === 'both' || vault.protectedAccess === 'strip';
+  const showProtectedEdgeTab =
+    vault.protectedAccess === 'both' || vault.protectedAccess === 'edge';
+  // The edge tab's vertical position (fraction of height),
+  // dragged along the edge and persisted across launches.
+  const [edgeTabPosition, setEdgeTabPositionState] = useState(EDGE_TAB_DEFAULT_POSITION);
+  useEffect(() => {
+    let cancelled = false;
+    void getEdgeTabPosition().then((position) => {
+      if (!cancelled) setEdgeTabPositionState(position);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const handleEdgeTabPositionChange = useCallback((fraction: number) => {
+    setEdgeTabPositionState(fraction);
+    void setEdgeTabPosition(fraction);
+  }, []);
   const openProtected = useCallback(
     (room?: ClipRoom) => {
       if (room) setProtectedRoom(room);
@@ -192,7 +219,7 @@ export default function GalleryScreen() {
     if (mounted) setProtectedOpenCount((count) => count + 1);
     setProtectedDrawerMounted(mounted);
   }, []);
-  // Protected rooms (Dec 10, 2026): the band's counts and the
+  // Protected rooms (Dec 10, 2026): the strip's counts and the
   // rooms' clip lists. Room clips are loaded separately from
   // the open library — listClips never returns them.
   const [sensitiveClips, setSensitiveClips] = useState<LocalClip[]>([]);
@@ -476,7 +503,7 @@ export default function GalleryScreen() {
   // the app — now focused, so the clipboard is readable — saves
   // the current clipboard, exactly like tapping Save. The ref
   // keeps a remount with the same param from capturing twice.
-  const searchParams = useLocalSearchParams<{ capture?: string }>();
+  const searchParams = useLocalSearchParams<{ capture?: string; protected?: string }>();
   const tileCaptureHandled = useRef(false);
   useEffect(() => {
     if (searchParams.capture !== '1' || tileCaptureHandled.current) return;
@@ -484,6 +511,19 @@ export default function GalleryScreen() {
     router.setParams({ capture: '' });
     void capture();
   }, [searchParams.capture, capture]);
+
+  // Settings → Privacy → Open Protected lands here as
+  // /?protected=1: the door of last resort when the
+  // Protected access choice hides both Gallery doors. The
+  // param clears immediately so the row works every time.
+  useEffect(() => {
+    if (searchParams.protected !== '1') return;
+    router.setParams({ protected: '' });
+    // Deferred a tick: navigation settles on the Gallery
+    // first, then the drawer springs over it.
+    const timer = setTimeout(() => openProtected(), 0);
+    return () => clearTimeout(timer);
+  }, [searchParams.protected, openProtected]);
 
   // Wi-Fi-only resume: when the connection becomes Wi-Fi and
   // image uploads are waiting on the gate, run a sync pass so
@@ -1006,8 +1046,8 @@ export default function GalleryScreen() {
           </View>
         ) : null}
 
-        {!searchFocused && !searching ? (
-          <ProtectedBand
+        {!searchFocused && !searching && showProtectedStrip ? (
+          <ProtectedStrip
             sensitiveCount={sensitiveCount}
             privateCount={privateCount}
             onOpen={openProtected}
@@ -1253,6 +1293,9 @@ export default function GalleryScreen() {
         sensitiveCount={sensitiveCount}
         privateCount={privateCount}
         showHint={showProtectedDrawerHint}
+        showEdgeTab={showProtectedEdgeTab}
+        edgeTabPosition={edgeTabPosition}
+        onEdgeTabPositionChange={handleEdgeTabPositionChange}
         backEnabled={!selected && !actionsClip}
         onMountedChange={handleProtectedMountedChange}>
         {protectedRoom === 'sensitive' ? (

@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { router } from 'expo-router';
 import * as Updates from 'expo-updates';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -572,7 +573,7 @@ export default function SettingsScreen() {
                 <ThemedText style={styles.rowTitle}>Protected rooms vault</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
                   {vault.status === 'unconfigured'
-                    ? 'Not set up yet — open the Sensitive room or Private vault from the Gallery to create your vault PIN. That one-time PIN setup creates the encryption key; biometrics unlock the rooms after it. Detected secrets are kept in the Sensitive room either way; they sync encrypted once the vault exists.'
+                    ? 'Not set up yet — tap Open Protected below to create your vault PIN. That one-time PIN setup creates the encryption key; biometrics unlock the rooms after it. Detected secrets are kept in the Sensitive room either way; they sync encrypted once the vault exists.'
                     : vault.status === 'unlocked'
                       ? 'Unlocked right now. Sensitive and Private clips sync encrypted under your vault key — the cloud only ever holds ciphertext.'
                       : 'Locked. Sensitive and Private clips sync encrypted under your vault key — the cloud only ever holds ciphertext.'}
@@ -676,6 +677,67 @@ export default function SettingsScreen() {
                   );
                 })}
               </View>
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <View style={styles.cardText}>
+                <ThemedText style={styles.rowTitle}>Protected access</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  How you reach the Protected rooms from the Gallery: the slim strip
+                  under the summary cards, the pull tab on the right edge (drag it up
+                  or down to move it), both, or neither. None hides both doors — the
+                  rooms still open from Open Protected below, so they are never
+                  stranded.
+                </ThemedText>
+              </View>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    { label: 'Both', value: 'both' },
+                    { label: 'Slim strip', value: 'strip' },
+                    { label: 'Edge tab', value: 'edge' },
+                    { label: 'None', value: 'none' },
+                  ] as const
+                ).map((option) => {
+                  const selected = vault.protectedAccess === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      onPress={() => void vault.setProtectedAccess(option.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      style={[
+                        styles.chip,
+                        { borderColor: theme.border },
+                        selected && {
+                          backgroundColor: theme.primary,
+                          borderColor: theme.primary,
+                        },
+                      ]}>
+                      <ThemedText
+                        type="smallBold"
+                        style={selected ? { color: theme.onPrimary } : undefined}>
+                        {option.label}
+                      </ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Pressable
+                onPress={() =>
+                  router.navigate({ pathname: '/', params: { protected: '1' } })
+                }
+                accessibilityRole="button"
+                accessibilityLabel="Open Protected rooms"
+                style={({ pressed }) => [styles.cardRow, pressed && styles.pressed]}>
+                <View style={styles.cardText}>
+                  <ThemedText style={styles.rowTitle}>Open Protected</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Sensitive and Private rooms, whatever the access choice above
+                  </ThemedText>
+                </View>
+                <ThemedText type="subtitle" themeColor="textSecondary">
+                  ›
+                </ThemedText>
+              </Pressable>
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <ToggleRow
                 title="Exclude password apps"
