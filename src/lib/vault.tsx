@@ -63,6 +63,15 @@ export type VaultStatus = 'loading' | 'unconfigured' | 'locked' | 'unlocked';
 
 export const VAULT_RELOCK_SECONDS = 60;
 
+/** The countdown is only shown in the last seconds before
+ *  relock (Femi, Dec 10, 2026: no timer while actively
+ *  interacting with the Private strips). Interaction pokes
+ *  the deadline back to VAULT_RELOCK_SECONDS, so during and
+ *  just after any interaction the pill is hidden; it only
+ *  appears once the room has been genuinely idle long
+ *  enough to near relock. Auto-lock itself is unchanged. */
+export const VAULT_COUNTDOWN_VISIBLE_SECONDS = 10;
+
 interface VaultApi {
   status: VaultStatus;
   /** Seconds until the inactivity relock (0 when not unlocked). */

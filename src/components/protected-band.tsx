@@ -6,7 +6,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { ClipRoom } from '@/lib/db';
-import { useVault } from '@/lib/vault';
+import { useVault, VAULT_COUNTDOWN_VISIBLE_SECONDS } from '@/lib/vault';
 
 /**
  * The Protected slim strip (Variation A, Dec 10, 2026):
@@ -90,7 +90,7 @@ export function ProtectedStrip({
           theme.vault,
         )}
         <View style={styles.spacer} />
-        {!locked ? (
+        {!locked && vault.secondsLeft <= VAULT_COUNTDOWN_VISIBLE_SECONDS ? (
           <View
             style={styles.countdown}
             accessible
@@ -107,6 +107,8 @@ export function ProtectedStrip({
               {vault.secondsLeft}s
             </ThemedText>
           </View>
+        ) : !locked ? (
+          <View style={styles.countdownPlaceholder} />
         ) : null}
         <SymbolView
           name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
@@ -155,5 +157,6 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   countdownText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  countdownPlaceholder: { width: 42 },
   pressed: { opacity: 0.65 },
 });

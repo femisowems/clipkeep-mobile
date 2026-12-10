@@ -31,7 +31,7 @@ import { documentTypeLabel, openDocument } from '@/lib/document';
 import { domainOf, formatBytes, formatDuration, isHexColor, relativeTime } from '@/lib/format';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
 import { isDocumentClip, isLocalOnlyClip, isVideoClip, type LocalClip } from '@/lib/types';
-import { useVault } from '@/lib/vault';
+import { useVault, VAULT_COUNTDOWN_VISIBLE_SECONDS } from '@/lib/vault';
 import { localVideoUri } from '@/lib/video';
 
 export interface ClipPatch {
@@ -93,7 +93,7 @@ export function ClipDetail({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [fillOpen, setFillOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [imageFullOpen, setImageFullOpen] = useState(false);
+  const [fullOpen, setFullOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
   const [snippetName, setSnippetName] = useState('');
   const [openNote, setOpenNote] = useState<string | null>(null);
@@ -173,73 +173,122 @@ export function ClipDetail({
   // Arm states belong to one clip only — reset when the clip changes
   // (the render-time adjustment pattern, not an effect).
   const [armClipId, setArmClipId] = useState(clipId);
+  if (!clipId && fullOpen) setFullOpen(false);
   if (clipId !== armClipId) {
     setArmClipId(clipId);
     setConfirmingDelete(false);
     setPickerOpen(false);
     setFillOpen(false);
     setEditOpen(false);
-    setImageFullOpen(false);
     setNewBoardName('');
     setOpenNote(null);
   }
 
-  // Swipe-to-step (Variation D): a clear horizontal drag on
-  // the hero card steps to the neighbouring clip in scope —
-  // 48pt to commit, rubber-band resistance past either end,
-  // snap back otherwise. Raw responder props, capture only
-  // once horizontal intent is unambiguous, so vertical
-  // scrolling and text selection keep working. The
-  // filmstrip follows the selection on its own.
-  const [heroShift] = useState(() => new Animated.Value(0));
-  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  // Swipe-to-step (Variation D, extended Dec 10, 2026 at
+  // Femi's ask): a clear horizontal drag anywhere on the
+  // detail — header, hero, meta cards, empty areas — steps
+  // to the neighbouring clip in scope, and the same gesture
+  // works inside the full-screen viewer. 48pt to commit,
+  // rubber-band resistance past either end, snap back
+  // otherwise. Raw responder props, capture only once
+  // horizontal intent is unambiguous (>18pt and clearly
+  // horizontal-dominant), so vertical scrolling, taps and
+  // long-press text selection keep working. The filmstrip
+  // and action bar sit outside the swipe area and keep
+  // their own gestures; the board/edit/snippet sheets are
+  // separate modals and are not swipeable. The filmstrip
+  // follows the selection on its own.
+  const [pageShift] = useState(() => new Animated.Value(0));
+  const [fullShift] = useState(() => new Animated.Value(0));
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const scopeIndex = scope && clipId ? scope.findIndex((entry) => entry.id === clipId) : -1;
   const canStep = !!scope && !!onSelectClip && scopeIndex >= 0 && scope.length > 1;
 
-  const settleHero = () => {
-    Animated.spring(heroShift, {
-      toValue: 0,
-      useNativeDriver: true,
-      speed: 22,
-      bounciness: 4,
-    }).start();
-  };
-
-  const heroResponder = {
-    onMoveShouldSetResponderCapture: (event: { nativeEvent: { pageX: number; pageY: number } }) => {
-      if (!canStep) return false;
-      if (!swipeStartRef.current) {
-        swipeStartRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
-        return false;
-      }
-      const dx = event.nativeEvent.pageX - swipeStartRef.current.x;
-      const dy = event.nativeEvent.pageY - swipeStartRef.current.y;
+  const shift = fullOpen ? fullShift : pageShift;
+  const stepResponder = {
+    // Record the touch origin without stealing the touch:
+    // taps, buttons and vertical scrolls proceed untouched
+    // until a move proves horizontal intent.
+    onStartShouldSetResponderCapture: (event: {
+      nativeEvent: { pageX: number; pageY: number };
+    }) => {
+      swipeStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+      // Any touch in a room is activity: reset the idle
+      // deadline (which also hides the countdown pill).
+      if (room) vault.poke();
+      return false;
+    },
+    onMoveShouldSetResponderCapture: (event: {
+      nativeEvent: { pageX: number; pageY: number };
+    }) => {
+      if (!canStep || !swipeStart.current) return false;
+      const dx = event.nativeEvent.pageX - swipeStart.current.x;
+      const dy = event.nativeEvent.pageY - swipeStart.current.y;
       return Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.4;
     },
     onResponderMove: (event: { nativeEvent: { pageX: number } }) => {
-      if (!swipeStartRef.current || !scope) return;
-      const dx = event.nativeEvent.pageX - swipeStartRef.current.x;
+      if (!swipeStart.current || !scope) return;
+      const dx = event.nativeEvent.pageX - swipeStart.current.x;
       const atStart = scopeIndex <= 0 && dx > 0;
       const atEnd = scopeIndex >= scope.length - 1 && dx < 0;
-      heroShift.setValue(atStart || atEnd ? dx * 0.35 : dx);
+      shift.setValue(atStart || atEnd ? dx * 0.35 : dx);
     },
     onResponderRelease: (event: { nativeEvent: { pageX: number } }) => {
-      const start = swipeStartRef.current;
-      swipeStartRef.current = null;
-      settleHero();
-      if (!start || !scope || !onSelectClip) return;
-      const dx = event.nativeEvent.pageX - start.x;
-      if (Math.abs(dx) < 48) return;
-      const nextIndex = scopeIndex + (dx < 0 ? 1 : -1);
-      const next = scope[nextIndex];
-      if (!next) return;
+      const start = swipeStart.current;
+      swipeStart.current = null;
+      const dx = start ? event.nativeEvent.pageX - start.x : 0;
+      const next =
+        start && scope && onSelectClip && Math.abs(dx) >= 48
+          ? scope[scopeIndex + (dx < 0 ? 1 : -1)]
+          : undefined;
+      if (!next || !onSelectClip) {
+        Animated.spring(shift, {
+          toValue: 0,
+          useNativeDriver: true,
+          speed: 22,
+          bounciness: 4,
+        }).start();
+        return;
+      }
+      // Commit: reset the shift instantly, before the clip
+      // swaps. Springing back while the new clip rendered
+      // (the old behaviour) slid the incoming detail over
+      // the outgoing one's resting layout — the doubled
+      // headers/meta/action bars in Femi's recording. One
+      // detail at a time, at rest, no overlap.
+      shift.stopAnimation();
+      shift.setValue(0);
       if (room) vault.poke();
       onSelectClip(next);
     },
     onResponderTerminate: () => {
-      swipeStartRef.current = null;
-      settleHero();
+      swipeStart.current = null;
+      Animated.spring(shift, {
+        toValue: 0,
+        useNativeDriver: true,
+        speed: 22,
+        bounciness: 4,
+      }).start();
     },
+    // Once a horizontal swipe is captured, the vertical
+    // ScrollView must not reclaim it mid-gesture.
+    onResponderTerminationRequest: () => false,
+  };
+
+  // Closing cleans up every transient surface and shift,
+  // so returning to the Gallery never leaves detail
+  // remnants or a displaced page behind.
+  const handleClose = () => {
+    pageShift.stopAnimation();
+    pageShift.setValue(0);
+    fullShift.stopAnimation();
+    fullShift.setValue(0);
+    swipeStart.current = null;
+    setFullOpen(false);
+    setPickerOpen(false);
+    setFillOpen(false);
+    setEditOpen(false);
+    onClose();
   };
 
   if (!clip) return null;
@@ -309,11 +358,14 @@ export function ClipDetail({
 
   return (
     <>
-      <Modal visible animationType="slide" onRequestClose={onClose}>
+      <Modal visible animationType="none" onRequestClose={handleClose}>
       <ThemedView style={styles.container}>
         <SafeAreaView style={styles.safeArea}>
+          <Animated.View
+            style={[styles.swipeArea, { transform: [{ translateX: pageShift }] }]}
+            {...stepResponder}>
           <View style={styles.topBar}>
-            <Pressable onPress={onClose} hitSlop={12} style={styles.backButton}>
+            <Pressable onPress={handleClose} hitSlop={12} style={styles.backButton}>
               <SymbolView
                 name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
                 size={20}
@@ -387,6 +439,10 @@ export function ClipDetail({
                   </ThemedText>
                 </View>
                 <View style={styles.roomChromeSpacer} />
+                {room === 'private' &&
+                vault.secondsLeft > VAULT_COUNTDOWN_VISIBLE_SECONDS ? (
+                  <View style={styles.countdownPlaceholder} />
+                ) : (
                 <View
                   style={[styles.countdownPill, { backgroundColor: theme.backgroundSelected }]}
                   accessibilityLabel={`Auto-locks in ${vault.secondsLeft} seconds`}>
@@ -399,27 +455,40 @@ export function ClipDetail({
                     {vault.secondsLeft}s
                   </ThemedText>
                 </View>
+                )}
               </View>
             </View>
           ) : null}
 
-          <ScrollView contentContainerStyle={styles.content}>
-            <Animated.View
-              style={{ transform: [{ translateX: heroShift }] }}
-              {...heroResponder}>
+          <ScrollView key={clip.id} style={styles.scroll} contentContainerStyle={styles.content}>
             <ThemedView type="surface" style={[styles.heroCard, { borderColor: theme.border }]}>
               {isVideoClip(clip) ? (
-                <VideoPlayerView
-                  uri={localVideoUri(clip)}
-                  style={[styles.videoPlayer, room === 'private' && styles.privateMedia]}
-                />
+                <View>
+                  <VideoPlayerView
+                    uri={localVideoUri(clip)}
+                    style={[styles.videoPlayer, room === 'private' && styles.privateMedia]}
+                  />
+                  <Pressable
+                    onPress={() => setFullOpen(true)}
+                    hitSlop={10}
+                    accessibilityLabel="View video full screen"
+                    style={styles.expandButton}>
+                    <SymbolView
+                      name={{ ios: 'arrow.up.left.and.arrow.down.right', android: 'fullscreen', web: 'fullscreen' }}
+                      size={16}
+                      tintColor="#FFFFFF"
+                    />
+                  </Pressable>
+                </View>
               ) : clip.kind === 'image' ? (
                 imageUrl ? (
-                  <Pressable onPress={() => setImageFullOpen(true)}>
+                  <Pressable onPress={() => setFullOpen(true)} accessibilityLabel="View image full screen">
                     <Image
                       source={{ uri: imageUrl }}
                       style={[styles.fullImage, room === 'private' && styles.privateMedia]}
                       contentFit="cover"
+                      transition={0}
+                      recyclingKey={clip.id}
                     />
                   </Pressable>
                 ) : (
@@ -476,7 +545,6 @@ export function ClipDetail({
                 </ThemedText>
               ) : null}
             </ThemedView>
-            </Animated.View>
 
             {clip.kind === 'image' && clip.ocrText ? (
               <ThemedView type="surface" style={[styles.ocrCard, { borderColor: theme.border }]}>
@@ -543,6 +611,7 @@ export function ClipDetail({
               ) : null}
             </ThemedView>
           </ScrollView>
+          </Animated.View>
 
           {scope && onSelectClip ? (
             <ClipFilmstrip
@@ -574,8 +643,7 @@ export function ClipDetail({
                 tint={theme.primary}
                 onPress={copy}
               />
-            ) : null}
-            {isDocumentClip(clip) ? (
+            ) : isDocumentClip(clip) ? (
               <ActionButton
                 icon={{
                   ios: 'arrow.up.forward.app',
@@ -589,7 +657,9 @@ export function ClipDetail({
                   setOpenNote(result.status === 'opened' ? null : result.message);
                 }}
               />
-            ) : null}
+            ) : (
+              <View style={styles.actionPlaceholder} accessibilityElementsHidden />
+            )}
             <ActionButton
               icon={{ ios: 'pin', android: 'push_pin', web: 'push_pin' }}
               label={clip.pinned ? 'Unpin' : 'Pin'}
@@ -606,7 +676,9 @@ export function ClipDetail({
                 activeColor={theme.snippet}
                 onPress={() => onMutate({ isSnippet: !clip.isSnippet })}
               />
-            ) : null}
+            ) : (
+              <View style={styles.actionPlaceholder} accessibilityElementsHidden />
+            )}
             <ActionButton
               icon={{ ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' }}
               label="Board"
@@ -620,7 +692,7 @@ export function ClipDetail({
                 tint={theme.primary}
                 onPress={async () => {
                   await onMutate({ room: null });
-                  onClose();
+                  handleClose();
                 }}
               />
             ) : null}
@@ -661,16 +733,96 @@ export function ClipDetail({
       </ThemedView>
 
       </Modal>
-      <Modal
-        visible={imageFullOpen && !!imageUrl}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setImageFullOpen(false)}>
-        <Pressable style={styles.fullViewBackdrop} onPress={() => setImageFullOpen(false)}>
-          {imageUrl ? (
-            <Image source={{ uri: imageUrl }} style={styles.fullViewImage} contentFit="contain" />
-          ) : null}
-        </Pressable>
+      <Modal visible={fullOpen} animationType="none" onRequestClose={() => setFullOpen(false)}>
+        <View style={styles.fullViewBackdrop}>
+          <SafeAreaView style={styles.fullSafeArea}>
+            <View style={styles.fullTopBar}>
+              <Pressable
+                onPress={() => setFullOpen(false)}
+                hitSlop={12}
+                accessibilityLabel="Close full screen"
+                style={styles.backButton}>
+                <SymbolView
+                  name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={20}
+                  tintColor="#FFFFFF"
+                />
+              </Pressable>
+              <ThemedText style={styles.fullTitle}>
+                {KIND_LABELS[clip.kind]}
+                {scope && scopeIndex >= 0 ? ` · Clip ${scopeIndex + 1} of ${scope.length}` : ''}
+              </ThemedText>
+              {room && !(room === 'private' && vault.secondsLeft > VAULT_COUNTDOWN_VISIBLE_SECONDS) ? (
+                <View
+                  style={[styles.countdownPill, { backgroundColor: theme.backgroundSelected }]}
+                  accessibilityLabel={`Auto-locks in ${vault.secondsLeft} seconds`}>
+                  <SymbolView
+                    name={{ ios: 'timer', android: 'timer', web: 'timer' }}
+                    size={13}
+                    tintColor={theme.textSecondary}
+                  />
+                  <ThemedText style={[styles.countdownText, { color: theme.textSecondary }]}>
+                    {vault.secondsLeft}s
+                  </ThemedText>
+                </View>
+              ) : (
+                <View style={styles.fullTopSpacer} />
+              )}
+            </View>
+            <Animated.View
+              key={clip.id}
+              style={[styles.fullContent, { transform: [{ translateX: fullShift }] }]}
+              {...stepResponder}>
+              {isVideoClip(clip) ? (
+                // Native controls keep play/pause/seek and
+                // their own fullscreen button; a horizontal
+                // swipe on the picture steps clips. (Inside
+                // the system fullscreen player no JS gesture
+                // can reach — use this viewer to swipe.)
+                <VideoPlayerView uri={localVideoUri(clip)} style={styles.fullVideo} />
+              ) : clip.kind === 'image' ? (
+                <Pressable
+                  style={styles.fullTapArea}
+                  onPress={() => setFullOpen(false)}
+                  accessibilityLabel="Close full screen">
+                  {imageUrl ? (
+                    <Image
+                      source={{ uri: imageUrl }}
+                      style={styles.fullViewImage}
+                      contentFit="contain"
+                      transition={0}
+                      recyclingKey={clip.id}
+                    />
+                  ) : (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      Image bytes not in the cloud
+                    </ThemedText>
+                  )}
+                </Pressable>
+              ) : swatch ? (
+                <Pressable
+                  style={styles.fullTapArea}
+                  onPress={() => setFullOpen(false)}
+                  accessibilityLabel="Close full screen">
+                  <View style={[styles.fullSwatchView, { backgroundColor: swatch }]} />
+                  <ThemedText style={[styles.hexRow, styles.fullHex]}>
+                    {swatch.toUpperCase()}
+                  </ThemedText>
+                </Pressable>
+              ) : (
+                <ScrollView contentContainerStyle={styles.fullTextContent}>
+                  <ThemedText selectable style={[styles.body, styles.fullText]}>
+                    {isDocumentClip(clip)
+                      ? clip.document.name
+                      : clip.kind === 'file' && clip.file
+                        ? `${clip.file.name} · ${formatBytes(clip.file.size)}`
+                        : (clip.text ?? '')}
+                  </ThemedText>
+                </ScrollView>
+              )}
+            </Animated.View>
+          </SafeAreaView>
+        </View>
       </Modal>
       <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setPickerOpen(false)}>
@@ -831,8 +983,10 @@ function MetaRow({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: { flex: 1, overflow: 'hidden' },
   safeArea: { flex: 1 },
+  swipeArea: { flex: 1, overflow: 'hidden' },
+  scroll: { flex: 1 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -875,22 +1029,47 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   countdownText: { fontFamily: Fonts.mono, fontSize: 12.5, fontWeight: '700' },
+  countdownPlaceholder: { width: 58, height: 27 },
   privateMedia: { height: 340, marginHorizontal: -18, borderRadius: 0 },
   heroCard: {
     borderWidth: 1,
     borderRadius: 18,
     padding: 18,
     gap: Spacing.two,
+    overflow: 'hidden',
   },
-  fullImage: { width: '100%', height: 225, borderRadius: 12 },
-  videoPlayer: { width: '100%', height: 225, borderRadius: 12, backgroundColor: '#000000' },
-  fullViewBackdrop: {
-    flex: 1,
-    backgroundColor: '#000000',
+  expandButton: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(18, 33, 29, 0.66)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  fullImage: { width: '100%', height: 225, borderRadius: 12 },
+  videoPlayer: { width: '100%', height: 225, borderRadius: 12, backgroundColor: '#000000' },
+  fullViewBackdrop: { flex: 1, backgroundColor: '#000000' },
+  fullSafeArea: { flex: 1 },
+  fullTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  fullTitle: { fontSize: 16, fontWeight: '800', flex: 1, color: '#FFFFFF' },
+  fullTopSpacer: { width: 32 },
+  fullContent: { flex: 1, overflow: 'hidden' },
+  fullTapArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   fullViewImage: { width: '100%', height: '100%' },
+  fullVideo: { flex: 1, width: '100%', backgroundColor: '#000000' },
+  fullSwatchView: { width: '86%', height: '62%', borderRadius: 18 },
+  fullHex: { color: '#FFFFFF', marginTop: Spacing.three },
+  fullTextContent: { padding: Spacing.four, flexGrow: 1, justifyContent: 'center' },
+  fullText: { color: '#FFFFFF' },
   imagePlaceholder: {
     borderRadius: 12,
     padding: Spacing.four,
@@ -974,7 +1153,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.two,
     padding: Spacing.three,
+    // Fixed height: stepping across kinds never moves the
+    // filmstrip or bar vertically.
+    height: 52 + Spacing.three * 2,
   },
+  actionPlaceholder: { flex: 1, minHeight: 52 },
   actionButton: {
     flex: 1,
     borderWidth: 1,

@@ -11,7 +11,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { SENSITIVE_TTL_SECONDS } from '@/lib/db';
 import { verifyKeyAgainstStore } from '@/lib/protected-sync';
-import { useVault } from '@/lib/vault';
+import { useVault, VAULT_COUNTDOWN_VISIBLE_SECONDS } from '@/lib/vault';
 import { isLocalOnlyClip, type LocalClip } from '@/lib/types';
 
 /**
@@ -230,7 +230,9 @@ export function RoomHeader({ title, onBack }: { title: string; onBack: () => voi
             tintColor={theme.textSecondary}
           />
           <ThemedText type="small" themeColor="textSecondary">
-            {vault.secondsLeft}s · Lock
+            {vault.secondsLeft <= VAULT_COUNTDOWN_VISIBLE_SECONDS
+              ? `${vault.secondsLeft}s · Lock`
+              : 'Lock'}
           </ThemedText>
         </Pressable>
       ) : (

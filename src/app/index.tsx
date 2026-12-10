@@ -455,20 +455,30 @@ export default function GalleryScreen() {
 
   /** Open the detail / actions surfaces with the clip's room
    *  resolved (the room is a store column, not a field). */
+  // Guards the async room lookup below: a slow lookup for a
+  // previously-opened clip must never stamp its room onto
+  // the clip now on screen (stale Private chrome/blur over
+  // a Gallery clip, or vice versa).
+  const selectedIdRef = useRef<string | null>(null);
+
   const openDetail = useCallback((clip: LocalClip) => {
+    selectedIdRef.current = clip.id;
     setSelected(clip);
     // Filmstrip run = the list this clip was opened from.
     // Room runs win by membership; everything else is the
     // current Gallery scope.
     const sources = scopeSourcesRef.current;
-    setDetailScope(
-      sources.sensitive.some((entry) => entry.id === clip.id)
-        ? sources.sensitive
-        : sources.private.some((entry) => entry.id === clip.id)
-          ? sources.private
-          : sources.visible,
-    );
-    void getClipRoom(clip.id).then(setSelectedRoom);
+    const inSensitive = sources.sensitive.some((entry) => entry.id === clip.id);
+    const inPrivate = sources.private.some((entry) => entry.id === clip.id);
+    setDetailScope(inSensitive ? sources.sensitive : inPrivate ? sources.private : sources.visible);
+    // Room is known synchronously from scope membership —
+    // set it now instead of leaving the previous clip's
+    // room on screen until the store lookup resolves. The
+    // lookup still runs as a correction, guarded by id.
+    setSelectedRoom(inSensitive ? 'sensitive' : inPrivate ? 'private' : null);
+    void getClipRoom(clip.id).then((room) => {
+      if (selectedIdRef.current === clip.id) setSelectedRoom(room);
+    });
   }, []);
 
   /** Filmstrip / detail-swipe move: same room, freshest copy
@@ -480,6 +490,7 @@ export default function GalleryScreen() {
       sources.sensitive.find((entry) => entry.id === clip.id) ??
       sources.private.find((entry) => entry.id === clip.id) ??
       clip;
+    selectedIdRef.current = fresh.id;
     setSelected(fresh);
   }, []);
   const openActions = useCallback((clip: LocalClip) => {
@@ -1408,7 +1419,9 @@ export default function GalleryScreen() {
         boards={boards}
         onMutate={mutateSelected}
         onClose={() => {
+          selectedIdRef.current = null;
           setSelected(null);
+          setSelectedRoom(null);
           setDetailScope(null);
         }}
         room={selectedRoom}
