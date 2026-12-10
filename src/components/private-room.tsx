@@ -28,6 +28,7 @@ export function PrivateRoom({
   onActions,
   onUnlocked,
   showHeader = true,
+  gatePresented = true,
 }: {
   clips: LocalClip[];
   tokens: TokenProvider;
@@ -38,6 +39,9 @@ export function PrivateRoom({
   /** False inside the Protected drawer, which provides the
    *  shared header, room tabs, and Close control. */
   showHeader?: boolean;
+  /** Drawer committed open — the gate's fingerprint
+   *  auto-prompt waits for this, not a partial pull. */
+  gatePresented?: boolean;
 }) {
   const vault = useVault();
   return (
@@ -46,6 +50,7 @@ export function PrivateRoom({
       {vault.status !== 'unlocked' ? (
         <VaultGate
           roomName="The Private vault"
+          presented={gatePresented}
           onUnlocked={onUnlocked}
           verifyPassphrase={verifyKeyAgainstStore}
         />
