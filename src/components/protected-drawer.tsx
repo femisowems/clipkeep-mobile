@@ -533,7 +533,9 @@ const styles = StyleSheet.create({
     gap: 2,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.one,
-    paddingBottom: Spacing.two,
+    // Clear of the integrated bar overlay, which sits above
+    // the drawer in the app chrome.
+    paddingBottom: 104,
   },
   footerChevronOverlap: { marginLeft: -7, marginRight: 4 },
   edgeTabWrap: {

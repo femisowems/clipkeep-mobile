@@ -19,7 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PassphraseInput } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { BottomTabInset, Fonts, Spacing, TypeScale } from '@/constants/theme';
+import { Fonts, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { presignDownload, pullAll, pushPending } from '@/lib/api';
 import {
@@ -798,7 +798,9 @@ const styles = StyleSheet.create({
   content: {
     padding: Spacing.three,
     gap: Spacing.four,
-    paddingBottom: BottomTabInset + Spacing.three,
+    // Clear of the integrated bar overlay (raised centre
+    // action included).
+    paddingBottom: 112,
   },
   group: { gap: Spacing.two },
   groupLabel: { ...TypeScale.sectionLabel, textTransform: 'uppercase' },
