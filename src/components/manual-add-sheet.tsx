@@ -9,6 +9,7 @@ import {
   ScrollView,
   StyleSheet,
   TextInput,
+  type ScrollViewInstance,
   View,
 } from 'react-native';
 import { SymbolView } from 'expo-symbols';
@@ -552,7 +553,7 @@ function Composer({
           ? 'Enter a web link, like example.com or https://example.com/page.'
           : null;
 
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   return (
     <ScrollView
       ref={scrollRef}
