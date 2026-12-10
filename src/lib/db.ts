@@ -949,9 +949,8 @@ export async function getProtectedAccess(): Promise<ProtectedAccess> {
     'SELECT value FROM meta WHERE key = ?',
     PREF_PROTECTED_ACCESS_KEY,
   );
-  return row?.value === 'strip' || row?.value === 'edge' || row?.value === 'none'
-    ? row.value
-    : 'both';
+  const value = row?.value;
+  return value === 'strip' || value === 'edge' || value === 'none' ? value : 'both';
 }
 
 export async function setProtectedAccess(choice: ProtectedAccess): Promise<void> {
