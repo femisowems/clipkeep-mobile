@@ -73,6 +73,14 @@
         }
       ],
       "expo-video",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow ClipKeep to access your photos and videos so you can add them as clips.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
       "./plugins/withQuickSettingsTile"
     ],
     "experiments": {

@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 import { pullAll, pushPending } from './api';
-import { captureClipboard } from './capture';
+import { captureClipboard, type CaptureResult } from './capture';
 import {
   enforceHistoryLimit,
   getHistoryLimit,
@@ -56,6 +56,21 @@ interface CaptureContextValue {
   armPrivateSave: () => void;
   disarmPrivateSave: () => void;
   capture: () => Promise<void>;
+  /** A manual add from the bottom sheet (Manual Add
+   *  Variation B): runs the sheet's save with the current
+   *  arm, then the same land/flash/sync/note sequence as a
+   *  clipboard capture. The arm is one-shot and clears
+   *  only on a save — a duplicate, a refused credential,
+   *  or a picker cancellation leaves it armed, as does
+   *  closing the sheet without adding. `localOnlyLabel`
+   *  ('videos' / 'documents') keeps the note honest for
+   *  kinds that never sync. Returns the result so the
+   *  sheet can close on a save and explain anything else
+   *  inline. */
+  addManual: (
+    run: (armed: boolean) => Promise<CaptureResult>,
+    options?: { localOnlyLabel?: string },
+  ) => Promise<CaptureResult>;
   /** The Gallery registers here to reload / flash the
    *  landed clip; called synchronously from capture(). */
   registerCaptureHandler: (handler: ((event: CaptureEvent) => void) | null) => void;
@@ -160,7 +175,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       } else if (result.status === 'excluded') {
         setNote(result.message);
       } else if (result.status === 'empty') {
-        setNote('Nothing to save — copy something first, then tap Save.');
+        setNote('Nothing to save — copy something first.');
       } else {
         setNote(result.message);
       }
@@ -169,6 +184,59 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       setCapturing(false);
     }
   }, [armed, emit, syncAfterCapture]);
+
+
+  const addManual = useCallback(
+    async (
+      run: (armed: boolean) => Promise<CaptureResult>,
+      options?: { localOnlyLabel?: string },
+    ): Promise<CaptureResult> => {
+      if (capturingRef.current) {
+        return { status: 'failed', message: 'A save is already in progress.' };
+      }
+      capturingRef.current = true;
+      setCapturing(true);
+      setNote(null);
+      try {
+        const result = await run(armed);
+        if (result.status === 'saved') {
+          setArmed(false);
+          emit('saved', result.clip.id, result.room ?? null);
+          const ok = await syncAfterCapture();
+          emit('refresh', null, null);
+          const localOnly = options?.localOnlyLabel;
+          if (result.room === 'sensitive') {
+            setNote(
+              ok
+                ? 'Saved to your Sensitive room — synced encrypted ✓'
+                : 'Saved to your Sensitive room — will sync encrypted.',
+            );
+          } else if (result.room === 'private' && localOnly) {
+            setNote(
+              `Saved privately to your Vault — on this phone only; ${localOnly} don't sync.`,
+            );
+          } else if (result.room === 'private') {
+            setNote(
+              ok
+                ? 'Saved privately to your Vault — synced encrypted ✓'
+                : 'Saved privately to your Vault.',
+            );
+          } else if (localOnly) {
+            setNote(`Saved on this phone — ${localOnly} don't sync.`);
+          } else {
+            setNote(
+              ok ? 'Saved and synced ✓' : 'Saved on this phone — will sync when you reconnect.',
+            );
+          }
+        }
+        return result;
+      } finally {
+        capturingRef.current = false;
+        setCapturing(false);
+      }
+    },
+    [armed, emit, syncAfterCapture],
+  );
 
   const value = useMemo<CaptureContextValue>(
     () => ({
@@ -180,6 +248,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       armPrivateSave,
       disarmPrivateSave,
       capture,
+      addManual,
       registerCaptureHandler,
     }),
     [
@@ -190,6 +259,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       armPrivateSave,
       disarmPrivateSave,
       capture,
+      addManual,
       registerCaptureHandler,
     ],
   );
