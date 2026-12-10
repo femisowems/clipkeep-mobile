@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 
 import type { VideoClip } from './types';
 
@@ -102,6 +103,15 @@ let moduleCache: VideoModuleLike | null | undefined;
 
 export function loadVideoModule(): VideoModuleLike | null {
   if (moduleCache !== undefined) return moduleCache;
+  // Probe before requiring (launch crash, Dec 10, 2026): the
+  // package entry calls requireNativeModule as it evaluates,
+  // and a lazy require after bundle load is NOT protected by
+  // try/catch — Metro reports the throw as fatal instead of
+  // rethrowing it. Only require when the binary has it.
+  if (!requireOptionalNativeModule('ExpoVideo')) {
+    moduleCache = null;
+    return moduleCache;
+  }
   try {
     // Lazy on purpose (see the header): a static import would
     // break older binaries the moment this file ships by OTA.
