@@ -5,6 +5,8 @@ import {
   setMetaValue,
   VAULT_CHECK_KEY,
   VAULT_ITER_KEY,
+  VAULT_PIN_FAILURES_KEY,
+  VAULT_PIN_LOCKED_UNTIL_KEY,
   VAULT_SALT_KEY,
 } from './db';
 import {
@@ -125,4 +127,60 @@ export async function verifyKeyAgainstCheck(
  *  hashes agree. */
 export function vaultKeyFingerprint(key: Uint8Array): string {
   return keyCheckHex(key);
+}
+
+/**
+ * PIN attempt throttling (Dec 10, 2026): a 4-digit PIN has
+ * only 10,000 values, so unlimited on-device attempts would
+ * be brute-forceable despite the KDF cost. The first
+ * PIN_FREE_ATTEMPTS failures are free (typos happen); after
+ * that each failure locks PIN entry for a doubling delay —
+ * 30s, 60s, 120s … capped at 15 minutes. The counters live
+ * in device-local meta, preserved across sign-out and app
+ * restarts, and reset on any successful unlock. Biometric
+ * unlock is never throttled — it is the way back in while
+ * the PIN is cooling down.
+ */
+export const PIN_FREE_ATTEMPTS = 5;
+const PIN_LOCKOUT_BASE_SECONDS = 30;
+const PIN_LOCKOUT_MAX_SECONDS = 900;
+
+export interface PinThrottle {
+  failures: number;
+  /** Epoch ms until which PIN entry is locked out (0 = open). */
+  lockedUntil: number;
+}
+
+export async function getPinThrottle(): Promise<PinThrottle> {
+  const failures = Number.parseInt((await getMetaValue(VAULT_PIN_FAILURES_KEY)) ?? '', 10);
+  const lockedUntil = Number.parseInt(
+    (await getMetaValue(VAULT_PIN_LOCKED_UNTIL_KEY)) ?? '',
+    10,
+  );
+  return {
+    failures: Number.isFinite(failures) ? failures : 0,
+    lockedUntil: Number.isFinite(lockedUntil) ? lockedUntil : 0,
+  };
+}
+
+/** Record a failed PIN attempt; returns the new throttle state. */
+export async function recordPinFailure(): Promise<PinThrottle> {
+  const { failures } = await getPinThrottle();
+  const next = failures + 1;
+  let lockedUntil = 0;
+  if (next > PIN_FREE_ATTEMPTS) {
+    const delaySeconds = Math.min(
+      PIN_LOCKOUT_BASE_SECONDS * 2 ** (next - PIN_FREE_ATTEMPTS - 1),
+      PIN_LOCKOUT_MAX_SECONDS,
+    );
+    lockedUntil = Date.now() + delaySeconds * 1000;
+  }
+  await setMetaValue(VAULT_PIN_FAILURES_KEY, String(next));
+  await setMetaValue(VAULT_PIN_LOCKED_UNTIL_KEY, String(lockedUntil));
+  return { failures: next, lockedUntil };
+}
+
+export async function resetPinThrottle(): Promise<void> {
+  await setMetaValue(VAULT_PIN_FAILURES_KEY, '0');
+  await setMetaValue(VAULT_PIN_LOCKED_UNTIL_KEY, '0');
 }

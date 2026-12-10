@@ -177,6 +177,7 @@ export function VaultGate({
         <Pressable
           onPress={setup}
           disabled={busy}
+          accessibilityRole="button"
           style={({ pressed }) => [
             styles.primaryButton,
             { backgroundColor: theme.primary },
@@ -214,6 +215,7 @@ export function VaultGate({
         <Pressable
           onPress={tryBiometrics}
           disabled={busy}
+          accessibilityRole="button"
           style={({ pressed }) => [
             styles.primaryButton,
             { backgroundColor: theme.primary },
@@ -232,7 +234,10 @@ export function VaultGate({
       {pinRevealed || !vault.biometricsReady ? (
         <PinUnlockEntry onUnlocked={finish} verifyPassphrase={verifyPassphrase} />
       ) : (
-        <Pressable onPress={() => setPinRevealed(true)} hitSlop={8}>
+        <Pressable
+          onPress={() => setPinRevealed(true)}
+          hitSlop={8}
+          accessibilityRole="button">
           <ThemedText type="linkPrimary">Unlock with PIN instead</ThemedText>
         </Pressable>
       )}
@@ -280,13 +285,15 @@ function PinUnlockEntry({
     if (!passphrase) return;
     setBusy(true);
     setError(null);
-    const ok = await vault.unlockWithPassphrase(passphrase, verifyPassphrase);
+    const result = await vault.unlockWithPassphrase(passphrase, verifyPassphrase);
     setBusy(false);
     // Success or failure, the typed PIN never sits in the
     // field afterwards.
     setPassphrase('');
-    if (ok) {
+    if (result === 'unlocked') {
       await onUnlocked();
+    } else if (result === 'throttled') {
+      setError('Too many tries — PIN entry is cooling down. Biometrics still works.');
     } else {
       setError(
         legacyEntry
@@ -309,17 +316,27 @@ function PinUnlockEntry({
         returnKeyType="done"
         onSubmitEditing={tryPassphrase}
       />
-      {error ? (
+      {vault.pinLockoutSecondsLeft > 0 ? (
+        <ThemedText type="small" style={{ color: theme.danger }}>
+          Too many tries — try again in {vault.pinLockoutSecondsLeft}s. Biometrics still
+          works.
+        </ThemedText>
+      ) : error ? (
         <ThemedText type="small" style={{ color: theme.danger }}>
           {error}
         </ThemedText>
       ) : null}
-      <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
+      <Pressable
+        onPress={tryPassphrase}
+        disabled={busy || !passphrase || vault.pinLockoutSecondsLeft > 0}
+        hitSlop={8}
+        accessibilityRole="button">
         <ThemedText type="linkPrimary">
           {legacyEntry ? 'Unlock with passphrase' : 'Unlock with PIN'}
         </ThemedText>
       </Pressable>
       <Pressable
+        accessibilityRole="button"
         onPress={() => {
           setLegacyEntry((legacy) => !legacy);
           setPassphrase('');

@@ -48,6 +48,12 @@ export type ClipRoom = 'sensitive' | 'private';
 export const VAULT_SALT_KEY = 'vaultSalt';
 export const VAULT_ITER_KEY = 'vaultIter';
 export const VAULT_CHECK_KEY = 'vaultCheck';
+/** PIN attempt throttling: consecutive failures and the
+ *  lockout deadline (epoch ms). Preserved across sign-out
+ *  like the rest of the vault's device-local state, so
+ *  signing out is not a throttle reset. */
+export const VAULT_PIN_FAILURES_KEY = 'vaultPinFailures';
+export const VAULT_PIN_LOCKED_UNTIL_KEY = 'vaultPinLockedUntil';
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -291,7 +297,8 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_EXCLUDE_CREDENTIALS_KEY}', '${PREF_HISTORY_LIMIT_KEY}',
        '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
        '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
-       '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}'
+       '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}',
+       '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}'
      );`,
   );
 }

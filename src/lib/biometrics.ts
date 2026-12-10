@@ -56,7 +56,12 @@ export async function biometricUnlock(promptMessage: string): Promise<BiometricR
     if (!(await mod.hasHardwareAsync()) || !(await mod.isEnrolledAsync())) {
       return 'unavailable';
     }
-    const result = await mod.authenticateAsync({ promptMessage });
+    // No device-PIN fallback: the vault PIN is the fallback,
+    // and an OS PIN prompt here would blur the two.
+    const result = await mod.authenticateAsync({
+      promptMessage,
+      disableDeviceFallback: true,
+    });
     return result.success ? 'unlocked' : 'failed';
   } catch {
     return 'failed';
