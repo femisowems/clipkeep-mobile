@@ -326,7 +326,7 @@ export default function GalleryScreen() {
       return;
     }
     if (!syncing) void sync();
-  }, [syncing, sync, syncOff]);
+  }, [syncing, sync, syncOff, setNote]);
 
   useEffect(() => {
     let cancelled = false;
@@ -561,7 +561,7 @@ export default function GalleryScreen() {
         setNote("Couldn't read that share — ClipKeep can save text, links, images, and videos.");
       }
     })();
-  }, [hasShareIntent, shareIntent, resetShareIntent, reload, doSync]);
+  }, [hasShareIntent, shareIntent, resetShareIntent, reload, doSync, setNote]);
 
   /** Detail-view mutations: persist locally, refresh the grid, and
    *  push the change out in the background. A delete returns null —
