@@ -21,6 +21,18 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** A video duration for tile badges and the detail meta card:
+ *  "0:42" under an hour, "1:02:03" above it. */
+export function formatDuration(durationMs: number): string {
+  const totalSeconds = Math.max(0, Math.round(durationMs / 1000));
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const hours = Math.floor(totalSeconds / 3600);
+  const ss = String(seconds).padStart(2, '0');
+  if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${ss}`;
+  return `${Math.floor(totalSeconds / 60)}:${ss}`;
+}
+
 /** The host of a link clip's URL, for tile footers. */
 export function domainOf(url: string): string {
   try {

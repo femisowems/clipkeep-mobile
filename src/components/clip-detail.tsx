@@ -19,14 +19,16 @@ import { SnippetFill } from '@/components/snippet-fill';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { KIND_LABELS } from '@/components/clip-tile';
+import { VideoPlayerView } from '@/components/video-player';
 import { Fonts, KindColors, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
 import { getSnippetName, type BoardCount } from '@/lib/db';
-import { domainOf, formatBytes, isHexColor, relativeTime } from '@/lib/format';
+import { domainOf, formatBytes, formatDuration, isHexColor, relativeTime } from '@/lib/format';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
-import type { StoredClip } from '@/lib/types';
+import { isVideoClip, type LocalClip } from '@/lib/types';
+import { localVideoUri } from '@/lib/video';
 
 export interface ClipPatch {
   pinned?: boolean;
@@ -58,10 +60,10 @@ export function ClipDetail({
   onClose,
   secret = false,
 }: {
-  clip: StoredClip | null;
+  clip: LocalClip | null;
   tokens: TokenProvider;
   boards: BoardCount[];
-  onMutate: (patch: ClipPatch) => Promise<StoredClip | null>;
+  onMutate: (patch: ClipPatch) => Promise<LocalClip | null>;
   onClose: () => void;
   /** True when capture-time detection marked this clip
    *  sensitive — it stays on this phone and never syncs. */
@@ -74,11 +76,13 @@ export function ClipDetail({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [fillOpen, setFillOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [imageFullOpen, setImageFullOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
   const [snippetName, setSnippetName] = useState('');
 
-  const sha = clip?.image?.sha256;
-  const ext = clip?.image ? imageExt(clip.image.file) : '';
+  const imageMeta = clip && !isVideoClip(clip) ? clip.image : undefined;
+  const sha = imageMeta?.sha256;
+  const ext = imageMeta ? imageExt(imageMeta.file) : '';
   const clipId = clip?.id;
   const clipKind = clip?.kind;
 
@@ -157,6 +161,7 @@ export function ClipDetail({
     setPickerOpen(false);
     setFillOpen(false);
     setEditOpen(false);
+    setImageFullOpen(false);
     setNewBoardName('');
   }
 
@@ -166,7 +171,11 @@ export function ClipDetail({
   const copied = copiedClipId === clip.id;
 
   const copyText =
-    clip.kind === 'file' ? null : clip.kind === 'image' ? (clip.ocrText ?? null) : (clip.text ?? null);
+    isVideoClip(clip) || clip.kind === 'file'
+      ? null
+      : clip.kind === 'image'
+        ? (clip.ocrText ?? null)
+        : (clip.text ?? null);
 
   const copy = async () => {
     if (!copyText) return;
@@ -177,11 +186,17 @@ export function ClipDetail({
   // Snippets (text/link clips only): the primary action fills
   // the template in instead of copying it raw.
   const isSnippetClip =
-    clip.isSnippet === true && (clip.kind === 'text' || clip.kind === 'link') && !!clip.text;
-  const snippetAsked = isSnippetClip ? askedPlaceholders(clip.text!, snippetName || undefined) : [];
+    !isVideoClip(clip) &&
+    clip.isSnippet === true &&
+    (clip.kind === 'text' || clip.kind === 'link') &&
+    !!clip.text;
+  const snippetAsked =
+    isSnippetClip && !isVideoClip(clip)
+      ? askedPlaceholders(clip.text!, snippetName || undefined)
+      : [];
 
   const useSnippet = async () => {
-    if (!clip.text) return;
+    if (isVideoClip(clip) || !clip.text) return;
     if (snippetAsked.length > 0) {
       setFillOpen(true);
       return;
@@ -233,7 +248,7 @@ export function ClipDetail({
               <ThemedText type="small" themeColor="textSecondary">
                 {relativeTime(clip.createdAt)}
               </ThemedText>
-              {(clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
+              {!isVideoClip(clip) && (clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
                 <Pressable onPress={() => setEditOpen(true)} hitSlop={12}>
                   <ThemedText type="linkPrimary">Edit</ThemedText>
                 </Pressable>
@@ -243,9 +258,13 @@ export function ClipDetail({
 
           <ScrollView contentContainerStyle={styles.content}>
             <ThemedView type="surface" style={[styles.heroCard, { borderColor: theme.border }]}>
-              {clip.kind === 'image' ? (
+              {isVideoClip(clip) ? (
+                <VideoPlayerView uri={localVideoUri(clip)} style={styles.videoPlayer} />
+              ) : clip.kind === 'image' ? (
                 imageUrl ? (
-                  <Image source={{ uri: imageUrl }} style={styles.fullImage} contentFit="cover" />
+                  <Pressable onPress={() => setImageFullOpen(true)}>
+                    <Image source={{ uri: imageUrl }} style={styles.fullImage} contentFit="cover" />
+                  </Pressable>
                 ) : (
                   <View style={[styles.imagePlaceholder, { backgroundColor: theme.backgroundElement }]}>
                     <ThemedText type="small" themeColor="textSecondary">
@@ -304,9 +323,18 @@ export function ClipDetail({
               {clip.sourceApp ? <MetaRow label="Source" value={clip.sourceApp} /> : null}
               {clip.board ? <MetaRow label="Board" value={clip.board} /> : null}
               {clip.pinned ? <MetaRow label="Pinned" value="Yes" /> : null}
-              {clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
+              {!isVideoClip(clip) && clip.isSnippet ? <MetaRow label="Snippet" value="Yes" /> : null}
               {secret ? (
                 <MetaRow label="Sensitive" value="Stays on this phone — never synced" />
+              ) : null}
+              {isVideoClip(clip) ? (
+                <>
+                  <MetaRow label="Size" value={formatBytes(clip.video.size)} />
+                  {clip.video.durationMs ? (
+                    <MetaRow label="Duration" value={formatDuration(clip.video.durationMs)} />
+                  ) : null}
+                  <MetaRow label="Storage" value="On this phone only — videos don't sync" />
+                </>
               ) : null}
               {clip.kind === 'link' && clip.text ? (
                 <View style={[styles.metaRow, styles.metaDivider, { borderTopColor: theme.border }]}>
@@ -345,7 +373,7 @@ export function ClipDetail({
               active={clip.pinned}
               onPress={() => onMutate({ pinned: !clip.pinned })}
             />
-            {(clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
+            {!isVideoClip(clip) && (clip.kind === 'text' || clip.kind === 'link') && clip.text ? (
               <ActionButton
                 icon={{ ios: 'text.quote', android: 'format_quote', web: 'format_quote' }}
                 label="Snippet"
@@ -398,6 +426,17 @@ export function ClipDetail({
       </ThemedView>
 
       </Modal>
+      <Modal
+        visible={imageFullOpen && !!imageUrl}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setImageFullOpen(false)}>
+        <Pressable style={styles.fullViewBackdrop} onPress={() => setImageFullOpen(false)}>
+          {imageUrl ? (
+            <Image source={{ uri: imageUrl }} style={styles.fullViewImage} contentFit="contain" />
+          ) : null}
+        </Pressable>
+      </Modal>
       <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setPickerOpen(false)}>
           <Pressable style={[styles.sheet, { backgroundColor: theme.surface }]} onPress={() => {}}>
@@ -442,9 +481,9 @@ export function ClipDetail({
           </Pressable>
         </Pressable>
       </Modal>
-      <SnippetFill clip={fillOpen ? clip : null} onClose={() => setFillOpen(false)} />
+      <SnippetFill clip={fillOpen && !isVideoClip(clip) ? clip : null} onClose={() => setFillOpen(false)} />
       <ClipEdit
-        clip={editOpen ? clip : null}
+        clip={editOpen && !isVideoClip(clip) ? clip : null}
         onSave={async (text) => {
           await onMutate({ text });
         }}
@@ -583,6 +622,14 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   fullImage: { width: '100%', height: 225, borderRadius: 12 },
+  videoPlayer: { width: '100%', height: 225, borderRadius: 12, backgroundColor: '#000000' },
+  fullViewBackdrop: {
+    flex: 1,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullViewImage: { width: '100%', height: '100%' },
   imagePlaceholder: {
     borderRadius: 12,
     padding: Spacing.four,

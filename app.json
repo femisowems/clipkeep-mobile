@@ -40,14 +40,17 @@
         {
           "androidIntentFilters": [
             "text/*",
-            "image/*"
+            "image/*",
+            "video/*"
           ],
           "androidMultiIntentFilters": [
-            "image/*"
+            "image/*",
+            "video/*"
           ],
           "disableIOS": true
         }
       ],
+      "expo-video",
       "./plugins/withQuickSettingsTile"
     ],
     "experiments": {

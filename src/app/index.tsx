@@ -25,7 +25,12 @@ import { ThemedView } from '@/components/themed-view';
 import { BoardCoverColors, CardActiveRing, CardColors, FontFamilies, Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
-import { captureClipboard, captureSharedImage, captureSharedText } from '@/lib/capture';
+import {
+  captureClipboard,
+  captureSharedImage,
+  captureSharedText,
+  captureSharedVideo,
+} from '@/lib/capture';
 import {
   addExtraBoard,
   countPendingPush,
@@ -44,7 +49,7 @@ import {
 import { relativeTime } from '@/lib/format';
 import { subscribeConnectionChanges } from '@/lib/network';
 import { useSession } from '@/lib/session';
-import type { StoredClip } from '@/lib/types';
+import { isVideoClip, type LocalClip } from '@/lib/types';
 
 /**
  * The Gallery (Design C): header + sync state, search, the three
@@ -71,10 +76,15 @@ function coverColors(name: string): [string, string] {
   ];
 }
 
-function matchesQuery(clip: StoredClip, query: string): boolean {
+function matchesQuery(clip: LocalClip, query: string): boolean {
   // The mockup's search annotation: clip text, link titles,
   // source apps, board, hex (a colour clip's text) and OCR text.
-  const haystack = [clip.text, clip.linkTitle, clip.sourceApp, clip.board, clip.ocrText, clip.file?.name]
+  // A video's searchable text is the name it was shared with.
+  const haystack = (
+    isVideoClip(clip)
+      ? [clip.video.name, clip.sourceApp, clip.board]
+      : [clip.text, clip.linkTitle, clip.sourceApp, clip.board, clip.ocrText, clip.file?.name]
+  )
     .filter(Boolean)
     .join('\n')
     .toLowerCase();
@@ -84,7 +94,7 @@ function matchesQuery(clip: StoredClip, query: string): boolean {
 export default function GalleryScreen() {
   const { tokens } = useSession();
   const theme = useTheme();
-  const [clips, setClips] = useState<StoredClip[]>([]);
+  const [clips, setClips] = useState<LocalClip[]>([]);
   const [boards, setBoards] = useState<BoardCount[]>([]);
   const [pinnedCount, setPinnedCount] = useState(0);
   const [board, setBoard] = useState<string | null>(null);
@@ -100,8 +110,8 @@ export default function GalleryScreen() {
   const [pendingCount, setPendingCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [selected, setSelected] = useState<StoredClip | null>(null);
-  const [actionsClip, setActionsClip] = useState<StoredClip | null>(null);
+  const [selected, setSelected] = useState<LocalClip | null>(null);
+  const [actionsClip, setActionsClip] = useState<LocalClip | null>(null);
   // Settings state the Gallery reflects: the Sync master
   // toggle (the pill gains its "Sync off" state) and the set
   // of secret clip ids (badged on their tiles — the flag is a
@@ -112,7 +122,7 @@ export default function GalleryScreen() {
   // plays the Design C flash. Cleared by the tile when the
   // animation ends, with a timeout backstop below.
   const [freshId, setFreshId] = useState<string | null>(null);
-  const listRef = useRef<FlatList<StoredClip>>(null);
+  const listRef = useRef<FlatList<LocalClip>>(null);
 
   const handleFlashDone = useCallback((id: string) => {
     setFreshId((current) => (current === id ? null : current));
@@ -314,12 +324,12 @@ export default function GalleryScreen() {
     // lone URL still classifies as a link in the funnel. webUrl
     // is the fallback for payloads carrying a URL with no text.
     const sharedText = shareIntent.text ?? shareIntent.webUrl ?? null;
-    const imageFiles = (shareIntent.files ?? []).filter((f) =>
-      (f.mimeType ?? '').startsWith('image/'),
-    );
+    const mediaFiles = shareIntent.files ?? [];
+    const imageFiles = mediaFiles.filter((f) => (f.mimeType ?? '').startsWith('image/'));
+    const videoFiles = mediaFiles.filter((f) => (f.mimeType ?? '').startsWith('video/'));
     const shareKey =
       sharedText ??
-      (imageFiles.length > 0 ? `files:${imageFiles.map((f) => f.path).join('|')}` : 'empty');
+      (mediaFiles.length > 0 ? `files:${mediaFiles.map((f) => f.path).join('|')}` : 'empty');
     if (shareKeyRef.current === shareKey) return;
     shareKeyRef.current = shareKey;
     (async () => {
@@ -357,15 +367,16 @@ export default function GalleryScreen() {
         } else {
           setNote(result.message);
         }
-      } else if (imageFiles.length > 0) {
+      } else if (imageFiles.length > 0 || videoFiles.length > 0) {
         let savedClipId: string | null = null;
-        let savedCount = 0;
+        let savedImages = 0;
+        let savedVideos = 0;
         let duplicateCount = 0;
         let failure: string | null = null;
         for (const file of imageFiles) {
           const result = await captureSharedImage(file);
           if (result.status === 'saved') {
-            savedCount += 1;
+            savedImages += 1;
             savedClipId = result.clip.id;
           } else if (result.status === 'duplicate') {
             duplicateCount += 1;
@@ -373,27 +384,51 @@ export default function GalleryScreen() {
             failure = result.message;
           }
         }
+        for (const file of videoFiles) {
+          const result = await captureSharedVideo(file);
+          if (result.status === 'saved') {
+            savedVideos += 1;
+            savedClipId = result.clip.id;
+          } else if (result.status === 'duplicate') {
+            duplicateCount += 1;
+          } else if (result.status === 'failed') {
+            failure = result.message;
+          }
+        }
+        const savedCount = savedImages + savedVideos;
         if (savedClipId) await landOnClip(savedClipId);
         if (savedCount > 0) {
           const ok = await doSync();
-          setNote(
-            savedCount > 1
-              ? ok
-                ? `${savedCount} shared images saved and synced ✓`
-                : `${savedCount} shared images saved on this phone.`
-              : ok
-                ? 'Shared image saved and synced ✓'
-                : 'Shared image saved on this phone.',
-          );
+          if (savedVideos > 0 && savedImages === 0) {
+            // Videos never sync — the note says so plainly
+            // instead of borrowing the synced wording.
+            setNote(
+              savedVideos > 1
+                ? `${savedVideos} shared videos saved on this phone — videos don't sync.`
+                : "Shared video saved on this phone — videos don't sync.",
+            );
+          } else if (savedCount > 1) {
+            setNote(
+              ok
+                ? `${savedCount} shared items saved and synced ✓`
+                : `${savedCount} shared items saved on this phone.`,
+            );
+          } else {
+            setNote(ok ? 'Shared image saved and synced ✓' : 'Shared image saved on this phone.');
+          }
         } else if (duplicateCount > 0) {
-          setNote('That shared image is already your newest clip.');
+          setNote(
+            videoFiles.length > 0 && imageFiles.length === 0
+              ? 'That shared video is already your newest clip.'
+              : 'That shared image is already your newest clip.',
+          );
         } else if (failure) {
           setNote(failure);
         } else {
-          setNote("Those shared images didn't contain anything ClipKeep can save.");
+          setNote("That shared media didn't contain anything ClipKeep can save.");
         }
       } else {
-        setNote("Couldn't read that share — ClipKeep can save text, links, and images.");
+        setNote("Couldn't read that share — ClipKeep can save text, links, images, and videos.");
       }
     })();
   }, [hasShareIntent, shareIntent, resetShareIntent, reload, doSync]);
@@ -402,7 +437,7 @@ export default function GalleryScreen() {
    *  push the change out in the background. A delete returns null —
    *  the detail closes. */
   const mutateClipFor = useCallback(
-    async (clip: StoredClip, patch: ClipPatch): Promise<StoredClip | null> => {
+    async (clip: LocalClip, patch: ClipPatch): Promise<LocalClip | null> => {
       const updated = await mutateClip(clip.id, patch);
       setSelected((current) => (current?.id === clip.id ? updated : current));
       await reload();
@@ -413,7 +448,7 @@ export default function GalleryScreen() {
   );
 
   const mutateSelected = useCallback(
-    async (patch: ClipPatch): Promise<StoredClip | null> => {
+    async (patch: ClipPatch): Promise<LocalClip | null> => {
       if (!selected) return null;
       return mutateClipFor(selected, patch);
     },
@@ -446,7 +481,10 @@ export default function GalleryScreen() {
     setView('grid');
   }, []);
 
-  const snippetCount = useMemo(() => clips.filter((clip) => clip.isSnippet === true).length, [clips]);
+  const snippetCount = useMemo(
+    () => clips.filter((clip) => !isVideoClip(clip) && clip.isSnippet === true).length,
+    [clips],
+  );
 
   const boardUpdated = useMemo(() => {
     const map = new Map<string, number>();
@@ -462,7 +500,7 @@ export default function GalleryScreen() {
     let out = clips;
     if (board) out = out.filter((clip) => clip.board === board);
     if (pinnedOnly) out = out.filter((clip) => clip.pinned);
-    if (snippetsOnly) out = out.filter((clip) => clip.isSnippet === true);
+    if (snippetsOnly) out = out.filter((clip) => !isVideoClip(clip) && clip.isSnippet === true);
     const q = query.trim().toLowerCase();
     if (q) out = out.filter((clip) => matchesQuery(clip, q));
     return out;
