@@ -1,6 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
@@ -17,6 +17,16 @@ import { useVault } from '@/lib/vault';
  *
  * `onUnlocked` fires after a successful unlock so the owner
  * can materialize sealed clips before the room renders them.
+ *
+ * The gate is a ScrollView, not a plain column (fix, Dec 10,
+ * 2026): the setup form is tall — icon, title, the no-recovery
+ * paragraph, two fields, the button — and it sits between the
+ * Gallery's fixed header/search and the always-visible capture
+ * bar. In a non-scrolling View the column overflowed the space
+ * (worse once the keyboard opened for the passphrase fields)
+ * and the lower elements painted over the capture bar and each
+ * other instead of scrolling. Scrolling + persisted taps keep
+ * every element in flow and reachable.
  */
 export function VaultGate({
   roomName,
@@ -93,7 +103,11 @@ export function VaultGate({
 
   if (vault.status === 'unconfigured') {
     return (
-      <View style={styles.wrap}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.wrap}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
         <SymbolView
           name={{ ios: 'lock.shield', android: 'lock', web: 'lock' }}
           size={44}
@@ -144,12 +158,16 @@ export function VaultGate({
             Create vault
           </ThemedText>
         </Pressable>
-      </View>
+      </ScrollView>
     );
   }
 
   return (
-    <View style={styles.wrap}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.wrap}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}>
       <SymbolView
         name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
         size={44}
@@ -194,16 +212,19 @@ export function VaultGate({
       <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
         <ThemedText type="linkPrimary">Unlock with passphrase</ThemedText>
       </Pressable>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  scroll: { flex: 1 },
   wrap: {
     alignItems: 'center',
     gap: Spacing.three,
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.six,
+    paddingBottom: Spacing.five,
+    flexGrow: 1,
   },
   title: { fontSize: 17, fontWeight: '800' },
   body: { textAlign: 'center', lineHeight: 19 },
