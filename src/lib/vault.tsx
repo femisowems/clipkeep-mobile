@@ -13,9 +13,12 @@ import { AppState } from 'react-native';
 import { biometricAvailable, biometricUnlock } from './biometrics';
 import {
   getDefaultUnlock,
+  getProtectedAccess,
   markAllRoomRowsDirty,
   setDefaultUnlock as storeDefaultUnlock,
+  setProtectedAccess as storeProtectedAccess,
   type DefaultUnlock,
+  type ProtectedAccess,
 } from './db';
 import {
   deriveVaultKey,
@@ -81,6 +84,13 @@ interface VaultApi {
    *  by default. Device-local, survives sign-out. */
   defaultUnlock: DefaultUnlock;
   setDefaultUnlock: (choice: DefaultUnlock) => Promise<void>;
+  /** How the rooms are reached from the Gallery (Settings →
+   *  Privacy → Protected access): slim strip, edge tab,
+   *  both, or neither. Lives here so a Settings change
+   *  applies to the Gallery immediately. Device-local,
+   *  survives sign-out. */
+  protectedAccess: ProtectedAccess;
+  setProtectedAccess: (choice: ProtectedAccess) => Promise<void>;
   unlockWithBiometrics: () => Promise<boolean>;
   /** Derive + verify a passphrase. `verifyAgainstEnvelope` is
    *  the fallback for a device whose vault arrived by sync
@@ -119,6 +129,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [biometricsReady, setBiometricsReady] = useState(false);
   const [biometricsAvailable, setBiometricsAvailable] = useState(false);
   const [defaultUnlock, setDefaultUnlockState] = useState<DefaultUnlock>('fingerprint');
+  const [protectedAccess, setProtectedAccessState] = useState<ProtectedAccess>('both');
   const [pinLockedUntil, setPinLockedUntil] = useState(0);
   const [pinLockoutSecondsLeft, setPinLockoutSecondsLeft] = useState(0);
   const deadlineRef = useRef(0);
@@ -166,6 +177,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // status, so the gate's first presentation already
       // follows it (no PIN flash, no missed auto-prompt).
       setDefaultUnlockState(await getDefaultUnlock());
+      setProtectedAccessState(await getProtectedAccess());
       const throttle = await getPinThrottle();
       if (cancelled) return;
       applyPinLockedUntil(throttle.lockedUntil);
@@ -238,6 +250,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const setDefaultUnlock = useCallback(async (choice: DefaultUnlock) => {
     setDefaultUnlockState(choice);
     await storeDefaultUnlock(choice);
+  }, []);
+
+  const setProtectedAccess = useCallback(async (choice: ProtectedAccess) => {
+    setProtectedAccessState(choice);
+    await storeProtectedAccess(choice);
   }, []);
 
   const unlockWithBiometrics = useCallback(async (): Promise<boolean> => {
@@ -362,6 +379,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       biometricsAvailable,
       defaultUnlock,
       setDefaultUnlock,
+      protectedAccess,
+      setProtectedAccess,
       pinLockoutSecondsLeft,
       unlockWithBiometrics,
       unlockWithPassphrase,
@@ -378,6 +397,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       biometricsAvailable,
       defaultUnlock,
       setDefaultUnlock,
+      protectedAccess,
+      setProtectedAccess,
       pinLockoutSecondsLeft,
       unlockWithBiometrics,
       unlockWithPassphrase,
