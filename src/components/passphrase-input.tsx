@@ -4,6 +4,7 @@ import {
   AppState,
   Pressable,
   StyleSheet,
+  Text,
   TextInput,
   View,
   type StyleProp,
@@ -16,18 +17,24 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
- * A vault passphrase field with a show/hide eye toggle
- * (Dec 10, 2026, at Femi's request — he wants to be able to
- * view the passphrase while typing it). Shared by the
- * VaultGate setup/unlock forms and the Settings
- * change-passphrase form so every passphrase field behaves
- * the same. Each field owns its visibility state; the text
- * starts hidden every time the field mounts, and re-hides
- * on blur and on backgrounding — a revealed passphrase must
- * never sit in plain text on a screen the user has left
- * (Dec 10, 2026: the eye state otherwise survived drawer
- * close/reopen and app backgrounding while the field stayed
- * mounted).
+ * A vault PIN/passphrase field with a show/hide eye toggle,
+ * shared by the VaultGate setup/unlock forms and the
+ * Settings change-PIN form so every vault field behaves the
+ * same.
+ *
+ * Masking is done HERE, not by the platform (fix, Dec 10,
+ * 2026 — Femi could see his vault PIN on the locked
+ * Sensitive/Private pages): the native TextInput's own text
+ * is rendered transparent and `secureTextEntry` stays on
+ * permanently, so no platform keyboard/inputType quirk
+ * (Android number-pad + secure entry, secure-entry toggling
+ * leaving stale input flags) can ever paint the digits. The
+ * only thing that renders the value is the overlay below:
+ * filled dots while hidden, the digits themselves only
+ * after an explicit eye tap — and even then it re-hides on
+ * blur, on backgrounding, when the value clears, and after
+ * a few seconds. Each field owns its visibility state and
+ * starts hidden every time it mounts.
  *
  * `style` styles the bordered row (radius, padding, stretch);
  * `inputStyle` carries the text metrics (font size/family).
@@ -43,6 +50,10 @@ import { useTheme } from '@/hooks/use-theme';
 
 export const PIN_MIN_LENGTH = 4;
 export const PIN_MAX_LENGTH = 12;
+
+/** How long an eye-revealed PIN stays visible before it
+ *  re-hides on its own. */
+const REVEAL_TIMEOUT_MS = 5000;
 
 export function isValidPin(value: string): boolean {
   return value.length >= PIN_MIN_LENGTH && /^\d+$/.test(value);
@@ -72,8 +83,8 @@ export function PassphraseInput({
 
   // Re-hide when the app leaves the foreground: the field may
   // stay mounted (drawer, Settings tab) across backgrounding,
-  // and a revealed passphrase must not be waiting in plain
-  // text on return.
+  // and a revealed PIN must not be waiting in plain text on
+  // return.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       if (next !== 'active') setVisible(false);
@@ -81,44 +92,98 @@ export function PassphraseInput({
     return () => subscription.remove();
   }, []);
 
+  // A revealed PIN re-hides itself: after a few seconds, and
+  // immediately once the value clears (unlock, relock, a
+  // failed attempt) so a later entry never starts revealed.
+  useEffect(() => {
+    if (!visible) return;
+    const timer = setTimeout(() => setVisible(false), REVEAL_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [visible, value]);
+
+  // An empty field is never "revealed": once the value
+  // clears, the next entry starts masked whatever the eye
+  // state was.
+  const revealed = visible && value.length > 0;
+
+  const flatInputStyle = StyleSheet.flatten(inputStyle) ?? {};
+  const overlayText = revealed ? value : '•'.repeat(value.length);
+
   return (
     <View style={[styles.wrap, style, { borderColor: theme.border }]}>
-      <TextInput
-        value={value}
-        onChangeText={
-          pin
-            ? (text) => onChangeText(text.replace(/[^0-9]/g, '').slice(0, PIN_MAX_LENGTH))
-            : onChangeText
-        }
-        keyboardType={pin ? 'number-pad' : 'default'}
-        placeholder={placeholder}
-        placeholderTextColor={theme.textSecondary}
-        secureTextEntry={!visible}
-        onBlur={() => setVisible(false)}
-        autoCapitalize="none"
-        autoCorrect={false}
-        returnKeyType={returnKeyType}
-        onSubmitEditing={onSubmitEditing}
-        style={[styles.input, { color: theme.text }, inputStyle]}
-      />
+      <View style={styles.inputWrap}>
+        <TextInput
+          value={value}
+          onChangeText={
+            pin
+              ? (text) => onChangeText(text.replace(/[^0-9]/g, '').slice(0, PIN_MAX_LENGTH))
+              : onChangeText
+          }
+          keyboardType={pin ? 'number-pad' : 'default'}
+          placeholder={placeholder}
+          placeholderTextColor={theme.textSecondary}
+          // Always secure, never toggled: toggling
+          // secureTextEntry is exactly what can leave stale
+          // native input flags behind on Android. The eye
+          // only switches the overlay between dots and
+          // digits; the native text is transparent either
+          // way, so the digits are never painted by the
+          // platform.
+          secureTextEntry
+          caretHidden
+          contextMenuHidden
+          autoComplete="off"
+          importantForAutofill="no"
+          textContentType="none"
+          selectionColor="transparent"
+          onBlur={() => setVisible(false)}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
+          accessibilityLabel={placeholder}
+          style={[styles.input, inputStyle, styles.transparentText]}
+        />
+        {value ? (
+          <View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.overlay}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.overlayText,
+                {
+                  color: theme.text,
+                  fontSize: flatInputStyle.fontSize,
+                  fontFamily: flatInputStyle.fontFamily,
+                  letterSpacing: revealed ? flatInputStyle.letterSpacing : 3,
+                },
+              ]}>
+              {overlayText}
+            </Text>
+          </View>
+        ) : null}
+      </View>
       <Pressable
-        onPress={() => setVisible(!visible)}
+        onPress={() => setVisible(!revealed)}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={
           pin
-            ? visible
+            ? revealed
               ? 'Hide PIN'
               : 'Show PIN'
-            : visible
+            : revealed
               ? 'Hide passphrase'
               : 'Show passphrase'
         }
-        accessibilityState={{ selected: visible }}
+        accessibilityState={{ selected: revealed }}
         style={({ pressed }) => [styles.eye, pressed && styles.pressed]}>
         <SymbolView
           name={
-            visible
+            revealed
               ? { ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' }
               : { ios: 'eye', android: 'visibility', web: 'visibility' }
           }
@@ -136,9 +201,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
   },
-  input: {
+  inputWrap: {
     flex: 1,
+    justifyContent: 'center',
+  },
+  input: {
     paddingVertical: 0,
+  },
+  // The native text must never paint: the overlay is the
+  // sole renderer of the value (dots, or digits after an
+  // explicit eye tap).
+  transparentText: {
+    color: 'transparent',
+  },
+  overlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
+  overlayText: {
+    includeFontPadding: false,
   },
   eye: {
     paddingLeft: Spacing.two,

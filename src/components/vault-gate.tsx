@@ -84,8 +84,10 @@ export function VaultGate({
     const ok = await vault.unlockWithBiometrics();
     setBusy(false);
     if (ok) {
+      setPassphrase('');
       await finish();
     } else {
+      setPassphrase('');
       setError(
         vault.biometricsReady
           ? 'Biometric unlock didn’t go through — use your vault PIN.'
@@ -104,6 +106,9 @@ export function VaultGate({
       setPassphrase('');
       await finish();
     } else {
+      // A failed attempt never leaves the typed PIN sitting
+      // in the locked field.
+      setPassphrase('');
       setError(
         legacyEntry
           ? 'That passphrase doesn’t open this vault.'
@@ -114,10 +119,14 @@ export function VaultGate({
 
   const setup = async () => {
     if (!isValidPin(passphrase)) {
+      setPassphrase('');
+      setConfirm('');
       setError(`Choose a PIN of at least ${PIN_MIN_LENGTH} numbers.`);
       return;
     }
     if (passphrase !== confirm) {
+      setPassphrase('');
+      setConfirm('');
       setError('The two entries don’t match.');
       return;
     }
