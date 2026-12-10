@@ -1,3 +1,5 @@
+import { requireOptionalNativeModule } from 'expo-modules-core';
+
 /**
  * The connection kind, for the Wi-Fi-only sync gate.
  *
@@ -24,6 +26,12 @@ interface NetworkModuleLike {
 }
 
 function loadNetwork(): NetworkModuleLike | null {
+  // Probe before requiring (launch crash, Dec 10, 2026): the
+  // package entry calls requireNativeModule as it evaluates,
+  // and a lazy require after bundle load is NOT protected by
+  // try/catch — Metro reports the throw as fatal instead of
+  // rethrowing it. Only require when the binary has it.
+  if (!requireOptionalNativeModule('ExpoNetwork')) return null;
   try {
     // Lazy on purpose (see the header): a static import would
     // break older binaries the moment this file ships by OTA.
