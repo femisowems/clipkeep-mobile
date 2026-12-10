@@ -50,6 +50,12 @@ export type ProtectedAccess = 'both' | 'strip' | 'edge' | 'none';
  *  right edge and persisted across launches. */
 export const PREF_EDGE_TAB_POSITION_KEY = 'prefEdgeTabPosition';
 export const EDGE_TAB_DEFAULT_POSITION = 0.38;
+/** Summary-card style on the Gallery (Dec 10, 2026, at
+ *  Femi's request): 'coloured' is the shipped solid-fill
+ *  cards; 'transparent' drops the fill and carries the
+ *  card colour in the count and border instead. */
+export const PREF_SUMMARY_CARD_STYLE_KEY = 'prefSummaryCardStyle';
+export type SummaryCardStyle = 'coloured' | 'transparent';
 
 /** The Protected rooms (Dec 10, 2026): a clip's room is a
  *  store column, never a payload field — the same discipline
@@ -320,6 +326,7 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
        '${PREF_DEFAULT_UNLOCK_KEY}',
        '${PREF_PROTECTED_ACCESS_KEY}', '${PREF_EDGE_TAB_POSITION_KEY}',
+       '${PREF_SUMMARY_CARD_STYLE_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}',
        '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}'
      );`,
@@ -968,4 +975,20 @@ export async function getEdgeTabPosition(): Promise<number> {
 export async function setEdgeTabPosition(fraction: number): Promise<void> {
   const clamped = Math.min(1, Math.max(0, fraction));
   await setMeta(PREF_EDGE_TAB_POSITION_KEY, String(clamped));
+}
+
+/** Summary-card style choice for the Gallery. Coloured
+ *  unless the user picked transparent in Settings — an
+ *  unset or unrecognised value means coloured. */
+export async function getSummaryCardStyle(): Promise<SummaryCardStyle> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    PREF_SUMMARY_CARD_STYLE_KEY,
+  );
+  return row?.value === 'transparent' ? 'transparent' : 'coloured';
+}
+
+export async function setSummaryCardStyle(style: SummaryCardStyle): Promise<void> {
+  await setMeta(PREF_SUMMARY_CARD_STYLE_KEY, style);
 }
