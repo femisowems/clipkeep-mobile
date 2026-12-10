@@ -130,6 +130,7 @@ export default function SettingsScreen() {
   const [accountNote, setAccountNote] = useState<string | null>(null);
   const [historyNote, setHistoryNote] = useState<string | null>(null);
   const [accessMenuOpen, setAccessMenuOpen] = useState(false);
+  const [roomsMenuOpen, setRoomsMenuOpen] = useState(false);
 
   const reloadStats = useCallback(async () => {
     const [count, rev, pending] = await Promise.all([countClips(), getLastRev(), countPendingPush()]);
@@ -691,6 +692,136 @@ export default function SettingsScreen() {
               </View>
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <View style={styles.cardText}>
+                <ThemedText style={styles.rowTitle}>Protected rooms</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Which rooms exist on this phone. A room that’s off is
+                  hidden and takes no new clips — its clips stay sealed and
+                  synced, untouched, and come back when you turn it on
+                  again. Detected secrets go to Sensitive; with Sensitive
+                  off they go to Private instead, and with both off they
+                  aren’t saved. Private saves need Private on (text can
+                  land in Sensitive).
+                </ThemedText>
+              </View>
+              {(() => {
+                const options = [
+                  {
+                    label: 'Both',
+                    value: 'both',
+                    sub: 'Sensitive and Private rooms',
+                  },
+                  {
+                    label: 'Private only',
+                    value: 'private',
+                    sub: 'No Sensitive room — detected secrets go to Private',
+                  },
+                  {
+                    label: 'Sensitive only',
+                    value: 'sensitive',
+                    sub: 'No Private room — private media saves are refused',
+                  },
+                  {
+                    label: 'None',
+                    value: 'none',
+                    sub: 'No Protected rooms or doors on this phone',
+                  },
+                ] as const;
+                const current =
+                  options.find((o) => o.value === vault.protectedRooms) ??
+                  options[0];
+                return (
+                  <>
+                    <Pressable
+                      onPress={() => setRoomsMenuOpen(true)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Protected rooms, currently ${current.label}`}
+                      accessibilityHint="Opens the room choices"
+                      style={({ pressed }) => [
+                        styles.dropdown,
+                        { borderColor: theme.border },
+                        pressed && styles.pressed,
+                      ]}>
+                      <ThemedText type="smallBold" style={styles.cardText}>
+                        {current.label}
+                      </ThemedText>
+                      <ThemedText
+                        type="subtitle"
+                        themeColor="textSecondary"
+                        style={styles.dropdownChevron}>
+                        ›
+                      </ThemedText>
+                    </Pressable>
+                    <Modal
+                      visible={roomsMenuOpen}
+                      transparent
+                      animationType="slide"
+                      onRequestClose={() => setRoomsMenuOpen(false)}>
+                      <View style={styles.sheetRoot}>
+                        <Pressable
+                          style={styles.sheetBackdrop}
+                          onPress={() => setRoomsMenuOpen(false)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Close Protected rooms choices"
+                        />
+                        <View
+                          accessibilityViewIsModal
+                          accessibilityLabel="Protected rooms choices"
+                          style={[
+                            styles.sheet,
+                            {
+                              backgroundColor: theme.surface,
+                              borderTopColor: theme.border,
+                              paddingBottom: insets.bottom + Spacing.three,
+                            },
+                          ]}>
+                          <ThemedText style={styles.rowTitle}>
+                            Protected rooms
+                          </ThemedText>
+                          {options.map((option) => {
+                            const selected =
+                              vault.protectedRooms === option.value;
+                            return (
+                              <Pressable
+                                key={option.value}
+                                onPress={() => {
+                                  void vault.setProtectedRooms(option.value);
+                                  setRoomsMenuOpen(false);
+                                }}
+                                accessibilityRole="radio"
+                                accessibilityState={{ selected }}
+                                accessibilityLabel={`${option.label}. ${option.sub}`}
+                                style={({ pressed }) => [
+                                  styles.sheetOption,
+                                  pressed && styles.pressed,
+                                ]}>
+                                <View style={styles.cardText}>
+                                  <ThemedText type="smallBold">
+                                    {option.label}
+                                  </ThemedText>
+                                  <ThemedText
+                                    type="small"
+                                    themeColor="textSecondary">
+                                    {option.sub}
+                                  </ThemedText>
+                                </View>
+                                {selected ? (
+                                  <ThemedText
+                                    type="subtitle"
+                                    style={{ color: theme.primary }}>
+                                    ✓
+                                  </ThemedText>
+                                ) : null}
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    </Modal>
+                  </>
+                );
+              })()}
+              <View style={[styles.divider, { backgroundColor: theme.border }]} />
+              <View style={styles.cardText}>
                 <ThemedText style={styles.rowTitle}>Protected access</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
                   How you reach the Protected rooms from the Gallery. Drag the
@@ -815,6 +946,7 @@ export default function SettingsScreen() {
                   </>
                 );
               })()}
+              {vault.protectedRooms !== 'none' ? (
               <Pressable
                 onPress={() =>
                   router.navigate({ pathname: '/', params: { protected: '1' } })
@@ -832,6 +964,7 @@ export default function SettingsScreen() {
                   ›
                 </ThemedText>
               </Pressable>
+              ) : null}
               <View style={[styles.divider, { backgroundColor: theme.border }]} />
               <ToggleRow
                 title="Exclude password apps"

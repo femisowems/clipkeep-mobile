@@ -5,8 +5,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import type { ClipRoom } from '@/lib/db';
-import { useVault } from '@/lib/vault';
+import { protectedRoomEnabled, type ClipRoom } from '@/lib/db';
+import { useVault, VAULT_COUNTDOWN_VISIBLE_SECONDS } from '@/lib/vault';
 
 /**
  * The Protected slim strip (Variation A, Dec 10, 2026):
@@ -72,25 +72,31 @@ export function ProtectedStrip({
           size={14}
           tintColor={locked ? theme.textSecondary : theme.primary}
         />
-        {segment(
-          'sensitive',
-          'Sensitive',
-          sensitiveCount,
-          { ios: 'key.fill', android: 'vpn_key', web: 'vpn_key' },
-          theme.primary,
-        )}
-        <ThemedText themeColor="textSecondary" style={styles.dot}>
-          ·
-        </ThemedText>
-        {segment(
-          'private',
-          'Private',
-          privateCount,
-          { ios: 'eye.slash.fill', android: 'visibility_off', web: 'visibility_off' },
-          theme.vault,
-        )}
+        {protectedRoomEnabled(vault.protectedRooms, 'sensitive')
+          ? segment(
+              'sensitive',
+              'Sensitive',
+              sensitiveCount,
+              { ios: 'key.fill', android: 'vpn_key', web: 'vpn_key' },
+              theme.primary,
+            )
+          : null}
+        {vault.protectedRooms === 'both' ? (
+          <ThemedText themeColor="textSecondary" style={styles.dot}>
+            ·
+          </ThemedText>
+        ) : null}
+        {protectedRoomEnabled(vault.protectedRooms, 'private')
+          ? segment(
+              'private',
+              'Private',
+              privateCount,
+              { ios: 'eye.slash.fill', android: 'visibility_off', web: 'visibility_off' },
+              theme.vault,
+            )
+          : null}
         <View style={styles.spacer} />
-        {!locked ? (
+        {!locked && vault.secondsLeft <= VAULT_COUNTDOWN_VISIBLE_SECONDS ? (
           <View
             style={styles.countdown}
             accessible
@@ -107,6 +113,8 @@ export function ProtectedStrip({
               {vault.secondsLeft}s
             </ThemedText>
           </View>
+        ) : !locked ? (
+          <View style={styles.countdownPlaceholder} />
         ) : null}
         <SymbolView
           name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
@@ -155,5 +163,6 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   countdownText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  countdownPlaceholder: { width: 42 },
   pressed: { opacity: 0.65 },
 });

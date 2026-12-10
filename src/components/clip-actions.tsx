@@ -9,7 +9,8 @@ import { SnippetFill } from '@/components/snippet-fill';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { getSnippetName, type BoardCount } from '@/lib/db';
+import { getSnippetName, protectedRoomEnabled, type BoardCount } from '@/lib/db';
+import { useVault } from '@/lib/vault';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
 import { openDocument } from '@/lib/document';
 import { isDocumentClip, isLocalOnlyClip, type LocalClip } from '@/lib/types';
@@ -43,6 +44,7 @@ export function ClipActions({
   room?: import('@/lib/db').ClipRoom | null;
 }) {
   const theme = useTheme();
+  const vault = useVault();
   const [page, setPage] = useState<'actions' | 'boards'>('actions');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -258,7 +260,8 @@ export function ClipActions({
                   />
                 ) : (
                   <>
-                    {(clip.kind === 'image' || clip.kind === 'file' || clip.kind === 'video' || clip.kind === 'document') ? (
+                    {(clip.kind === 'image' || clip.kind === 'file' || clip.kind === 'video' || clip.kind === 'document') &&
+                    protectedRoomEnabled(vault.protectedRooms, 'private') ? (
                       <ActionRow
                         icon={{ ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' }}
                         label="Move to Private"
@@ -270,7 +273,8 @@ export function ClipActions({
                         }}
                       />
                     ) : null}
-                    {clip.kind === 'text' || clip.kind === 'link' || clip.kind === 'color' ? (
+                    {(clip.kind === 'text' || clip.kind === 'link' || clip.kind === 'color') &&
+                    protectedRoomEnabled(vault.protectedRooms, 'sensitive') ? (
                       <ActionRow
                         icon={{ ios: 'key', android: 'vpn_key', web: 'vpn_key' }}
                         label="Move to Sensitive"

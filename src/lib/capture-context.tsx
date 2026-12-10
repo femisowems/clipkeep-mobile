@@ -19,6 +19,7 @@ import {
   type ClipRoom,
 } from './db';
 import { useSession } from './session';
+import { useVault } from './vault';
 
 /**
  * The capture state, lifted out of the Gallery when the
@@ -80,6 +81,7 @@ const CaptureContext = createContext<CaptureContextValue | null>(null);
 
 export function CaptureProvider({ children }: { children: ReactNode }) {
   const { tokens } = useSession();
+  const vault = useVault();
   const [armed, setArmed] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -99,12 +101,16 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const armPrivateSave = useCallback(() => {
+    if (vault.protectedRooms === 'none') {
+      setNote('Protected rooms are off — turn one on in Settings → Privacy.');
+      return;
+    }
     setArmed(true);
     if (showSwipeHint) {
       setShowSwipeHint(false);
       void setSwipePrivateHintSeen(true);
     }
-  }, [showSwipeHint]);
+  }, [showSwipeHint, vault.protectedRooms]);
 
   const disarmPrivateSave = useCallback(() => setArmed(false), []);
 

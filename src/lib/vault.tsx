@@ -14,11 +14,14 @@ import { biometricAvailable, biometricUnlock } from './biometrics';
 import {
   getDefaultUnlock,
   getProtectedAccess,
+  getProtectedRooms,
   markAllRoomRowsDirty,
   setDefaultUnlock as storeDefaultUnlock,
   setProtectedAccess as storeProtectedAccess,
+  setProtectedRooms as storeProtectedRooms,
   type DefaultUnlock,
   type ProtectedAccess,
+  type ProtectedRooms,
 } from './db';
 import {
   deriveVaultKey,
@@ -63,6 +66,15 @@ export type VaultStatus = 'loading' | 'unconfigured' | 'locked' | 'unlocked';
 
 export const VAULT_RELOCK_SECONDS = 60;
 
+/** The countdown is only shown in the last seconds before
+ *  relock (Femi, Dec 10, 2026: no timer while actively
+ *  interacting with the Private strips). Interaction pokes
+ *  the deadline back to VAULT_RELOCK_SECONDS, so during and
+ *  just after any interaction the pill is hidden; it only
+ *  appears once the room has been genuinely idle long
+ *  enough to near relock. */
+export const VAULT_COUNTDOWN_VISIBLE_SECONDS = 10;
+
 interface VaultApi {
   status: VaultStatus;
   /** Seconds until the inactivity relock (0 when not unlocked). */
@@ -91,6 +103,14 @@ interface VaultApi {
    *  survives sign-out. */
   protectedAccess: ProtectedAccess;
   setProtectedAccess: (choice: ProtectedAccess) => Promise<void>;
+  /** Which Protected rooms exist on this device (Settings →
+   *  Privacy → Protected rooms): both, Private only,
+   *  Sensitive only, or none. A disabled room is hidden and
+   *  takes no new clips; its clips stay sealed/synced and
+   *  return untouched on re-enable. Device-local, survives
+   *  sign-out. */
+  protectedRooms: ProtectedRooms;
+  setProtectedRooms: (choice: ProtectedRooms) => Promise<void>;
   unlockWithBiometrics: () => Promise<boolean>;
   /** Derive + verify a passphrase. `verifyAgainstEnvelope` is
    *  the fallback for a device whose vault arrived by sync
@@ -119,6 +139,16 @@ interface VaultApi {
   lock: () => void;
   /** Room activity: pushes the relock deadline out. */
   poke: () => void;
+  /** Hold auto-lock off while actively interacting with a
+   *  Protected clip (Femi, Dec 10, 2026: no auto-lock while
+   *  scrubbing/swiping/viewing full-screen, and never
+   *  mid-gesture or mid-video-playback). Returns the
+   *  release; holds nest by count. While any hold is live
+   *  the idle deadline is paused at full; releasing the
+   *  last hold restarts the full idle countdown, so relock
+   *  only ever follows genuine idle. Manual lock and
+   *  backgrounding still lock immediately. */
+  holdAutoLock: () => () => void;
 }
 
 const VaultContext = createContext<VaultApi | null>(null);
@@ -130,9 +160,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [biometricsAvailable, setBiometricsAvailable] = useState(false);
   const [defaultUnlock, setDefaultUnlockState] = useState<DefaultUnlock>('fingerprint');
   const [protectedAccess, setProtectedAccessState] = useState<ProtectedAccess>('both');
+  const [protectedRooms, setProtectedRoomsState] = useState<ProtectedRooms>('both');
   const [pinLockedUntil, setPinLockedUntil] = useState(0);
   const [pinLockoutSecondsLeft, setPinLockoutSecondsLeft] = useState(0);
   const deadlineRef = useRef(0);
+  const autoLockHoldsRef = useRef(0);
 
   // Sets the lockout deadline and its countdown together, in
   // event/async paths only: a synchronous setState in the
@@ -148,6 +180,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const lock = useCallback(() => {
     deadlineRef.current = 0;
+    autoLockHoldsRef.current = 0;
     setSecondsLeft(0);
     setStatus((current) => (current === 'unlocked' ? 'locked' : current));
   }, []);
@@ -178,6 +211,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // follows it (no PIN flash, no missed auto-prompt).
       setDefaultUnlockState(await getDefaultUnlock());
       setProtectedAccessState(await getProtectedAccess());
+      setProtectedRoomsState(await getProtectedRooms());
       const throttle = await getPinThrottle();
       if (cancelled) return;
       applyPinLockedUntil(throttle.lockedUntil);
@@ -213,6 +247,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (status !== 'unlocked') return;
     const timer = setInterval(() => {
+      // Actively interacting / video playing: the idle
+      // deadline is paused at full — never relock
+      // mid-gesture or mid-playback.
+      if (autoLockHoldsRef.current > 0) {
+        deadlineRef.current = Date.now() + VAULT_RELOCK_SECONDS * 1000;
+        setSecondsLeft(VAULT_RELOCK_SECONDS);
+        return;
+      }
       const remaining = Math.ceil((deadlineRef.current - Date.now()) / 1000);
       if (remaining <= 0) {
         lock();
@@ -255,6 +297,32 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const setProtectedAccess = useCallback(async (choice: ProtectedAccess) => {
     setProtectedAccessState(choice);
     await storeProtectedAccess(choice);
+  }, []);
+
+  const setProtectedRooms = useCallback(async (choice: ProtectedRooms) => {
+    setProtectedRoomsState(choice);
+    await storeProtectedRooms(choice);
+  }, []);
+
+  const holdAutoLock = useCallback(() => {
+    autoLockHoldsRef.current += 1;
+    if (deadlineRef.current !== 0) {
+      deadlineRef.current = Date.now() + VAULT_RELOCK_SECONDS * 1000;
+      setSecondsLeft(VAULT_RELOCK_SECONDS);
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      autoLockHoldsRef.current = Math.max(0, autoLockHoldsRef.current - 1);
+      // Last hold released: genuine idle starts now, with
+      // the full countdown — interaction never leaves the
+      // vault seconds from relocking.
+      if (autoLockHoldsRef.current === 0 && deadlineRef.current !== 0) {
+        deadlineRef.current = Date.now() + VAULT_RELOCK_SECONDS * 1000;
+        setSecondsLeft(VAULT_RELOCK_SECONDS);
+      }
+    };
   }, []);
 
   const unlockWithBiometrics = useCallback(async (): Promise<boolean> => {
@@ -381,6 +449,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       setDefaultUnlock,
       protectedAccess,
       setProtectedAccess,
+      protectedRooms,
+      setProtectedRooms,
       pinLockoutSecondsLeft,
       unlockWithBiometrics,
       unlockWithPassphrase,
@@ -389,6 +459,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       adoptFromEnvelope,
       lock,
       poke,
+      holdAutoLock,
     }),
     [
       status,
@@ -399,6 +470,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       setDefaultUnlock,
       protectedAccess,
       setProtectedAccess,
+      protectedRooms,
+      setProtectedRooms,
       pinLockoutSecondsLeft,
       unlockWithBiometrics,
       unlockWithPassphrase,
@@ -407,6 +480,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       adoptFromEnvelope,
       lock,
       poke,
+      holdAutoLock,
     ],
   );
 

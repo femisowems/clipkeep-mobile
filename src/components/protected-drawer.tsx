@@ -14,8 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import type { ClipRoom } from '@/lib/db';
-import { useVault } from '@/lib/vault';
+import { protectedRoomEnabled, type ClipRoom } from '@/lib/db';
+import { useVault, VAULT_COUNTDOWN_VISIBLE_SECONDS } from '@/lib/vault';
 
 /**
  * Variation B (Dec 10, 2026): the full-width Protected edge
@@ -452,7 +452,9 @@ export function ProtectedDrawer({
                     ? 'Set up your vault'
                     : locked
                       ? 'Locked'
-                      : `Auto-locks in ${vault.secondsLeft}s`}
+                      : vault.secondsLeft <= VAULT_COUNTDOWN_VISIBLE_SECONDS
+                        ? `Auto-locks in ${vault.secondsLeft}s`
+                        : 'Unlocked'}
                 </ThemedText>
               </View>
               {!locked ? (
@@ -491,8 +493,12 @@ export function ProtectedDrawer({
             </View>
 
             <View style={styles.roomTabs} accessibilityRole="tablist">
-              {roomTab('sensitive', 'Sensitive', sensitiveCount)}
-              {roomTab('private', 'Private', privateCount)}
+              {protectedRoomEnabled(vault.protectedRooms, 'sensitive')
+                ? roomTab('sensitive', 'Sensitive', sensitiveCount)
+                : null}
+              {protectedRoomEnabled(vault.protectedRooms, 'private')
+                ? roomTab('private', 'Private', privateCount)
+                : null}
             </View>
 
             <View style={styles.content}>{children}</View>

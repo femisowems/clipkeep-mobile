@@ -5,6 +5,7 @@ import {
   FlatList,
   Pressable,
   StyleSheet,
+  useWindowDimensions,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -62,57 +63,99 @@ export function ClipFilmstrip({
 }) {
   const theme = useTheme();
   const listRef = useRef<FlatList<LocalClip>>(null);
-  const [viewportWidth, setViewportWidth] = useState(0);
-  // The id the strip last centred itself. Selection changes
-  // that arrive from the strip (tap / scrub-settle) already
-  // sit centred; only outside changes (detail swipe) need
-  // the strip to follow.
-  const centredIdRef = useRef<string | null>(null);
+  // The strip is full-bleed inside a full-screen detail, so
+  // the window width is the right first-frame viewport: the
+  // centre padding is correct on the very first render
+  // instead of snapping in after onLayout (which shifted
+  // every thumbnail and left the selection off-centre).
+  // onLayout still refines it if the strip is ever inset.
+  const windowWidth = useWindowDimensions().width;
+  const [viewportWidth, setViewportWidth] = useState(windowWidth);
+  // Selection changes that arrive from the strip itself
+  // (tap / scrub-settle) are already being centred by the
+  // strip; only outside changes (detail swipe, first mount)
+  // need the follow effect below to centre them.
+  const stripOriginatedIdRef = useRef<string | null>(null);
   const didInitialCentreRef = useRef(false);
+  // Live scroll state, so settle/centre decisions are made
+  // against where the strip actually is — never against a
+  // stale render. draggingRef also stops the follow effect
+  // fighting the user's finger mid-scrub.
+  const offsetRef = useRef(0);
+  const draggingRef = useRef(false);
+  const momentumRef = useRef(false);
 
   const currentIndex = clips.findIndex((clip) => clip.id === currentId);
   const accent = room === 'private' ? theme.vault : theme.primary;
+  const sidePadding = Math.max(0, (viewportWidth - FILMSTRIP_THUMB) / 2);
+
+  // Frozen at mount: the offset that centres the clip the
+  // detail opened on, so the first frame is already centred
+  // (no scroll-in from clip 1). Later selection changes go
+  // through centreIndex, never through this prop.
+  const [initialOffset] = useState(() => Math.max(0, currentIndex) * FILMSTRIP_STRIDE);
 
   const centreIndex = useCallback(
     (index: number, animated: boolean) => {
-      if (index < 0 || viewportWidth === 0) return;
-      listRef.current?.scrollToOffset({
-        offset: index * FILMSTRIP_STRIDE,
-        animated,
-      });
+      if (index < 0) return;
+      const target = index * FILMSTRIP_STRIDE;
+      // Already centred (within half a point): scrolling
+      // again would restart an animation and can leave the
+      // strip resting between thumbnails.
+      if (Math.abs(offsetRef.current - target) < 0.5) return;
+      offsetRef.current = target;
+      listRef.current?.scrollToOffset({ offset: target, animated });
     },
-    [viewportWidth],
+    [],
   );
 
   // Follow outside selection changes (detail swipe, first
-  // mount). Strip-originated changes set centredIdRef first,
-  // so this stays out of their way.
+  // mount). Strip-originated changes mark themselves first,
+  // so this stays out of their way; a finger on the strip
+  // also wins — the settle handler resolves the selection
+  // when the scrub comes to rest.
   useEffect(() => {
-    if (currentIndex < 0 || viewportWidth === 0) return;
-    if (centredIdRef.current === currentId) return;
-    centredIdRef.current = currentId;
+    if (currentIndex < 0) return;
+    if (stripOriginatedIdRef.current === currentId) {
+      stripOriginatedIdRef.current = null;
+      return;
+    }
+    if (draggingRef.current || momentumRef.current) return;
     centreIndex(currentIndex, didInitialCentreRef.current);
     didInitialCentreRef.current = true;
   }, [currentId, currentIndex, viewportWidth, centreIndex]);
 
   const selectIndex = useCallback(
-    (index: number) => {
+    (index: number, animatedCentre = true) => {
       const clip = clips[index];
       if (!clip) return;
       onInteract?.();
-      centredIdRef.current = clip.id;
-      centreIndex(index, true);
+      // Only mark strip-originated when the selection will
+      // actually change; a stale mark would swallow the
+      // follow-centring of a later swipe back to this clip.
+      if (clip.id !== currentId) stripOriginatedIdRef.current = clip.id;
+      centreIndex(index, animatedCentre);
       if (clip.id !== currentId) onSelect(clip);
     },
     [clips, currentId, onSelect, onInteract, centreIndex],
   );
 
-  // Scrub-settle: when the strip comes to rest, the clip
-  // nearest the centre becomes the selection. With the
-  // centre padding below, offset / stride is that index.
+  // Scrub-settle: when the strip truly comes to rest, the
+  // clip nearest the centre becomes the selection and the
+  // strip centres it exactly, so counter, highlight,
+  // centred thumbnail and displayed clip all agree. With
+  // the centre padding below, offset / stride is that
+  // index. This runs once per rest — onMomentumScrollEnd,
+  // or onScrollEndDrag only when the finger lifts with no
+  // momentum behind it. (Settling on every drag-end, as
+  // before, fired a programmatic centre-scroll that fought
+  // the native snap/momentum and left the strip resting
+  // half a stride off with a stale highlight.)
   const settle = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const index = Math.round(event.nativeEvent.contentOffset.x / FILMSTRIP_STRIDE);
+      const offset = event.nativeEvent.contentOffset.x;
+      offsetRef.current = offset;
+      const index = Math.round(offset / FILMSTRIP_STRIDE);
       const clamped = Math.max(0, Math.min(clips.length - 1, index));
       selectIndex(clamped);
     },
@@ -120,8 +163,6 @@ export function ClipFilmstrip({
   );
 
   if (clips.length < 2 || currentIndex < 0) return null;
-
-  const sidePadding = Math.max(0, (viewportWidth - FILMSTRIP_THUMB) / 2);
 
   return (
     <View style={styles.wrap}>
@@ -133,25 +174,64 @@ export function ClipFilmstrip({
       <FlatList
         ref={listRef}
         data={clips}
+        // Without extraData the virtualized cells keep the
+        // `active` value from when they first rendered, so
+        // the ring stayed on the old thumbnail while the
+        // counter moved on. currentId/room force cell
+        // re-render on every selection change.
+        extraData={`${currentId}:${room ?? ''}`}
         keyExtractor={(clip) => clip.id}
         horizontal
         showsHorizontalScrollIndicator={false}
-        onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)}
+        onLayout={(event) => {
+          const width = event.nativeEvent.layout.width;
+          if (width > 0 && Math.abs(width - viewportWidth) > 0.5) {
+            setViewportWidth(width);
+          }
+        }}
+        // The offset must include the centre padding: the
+        // list uses it for windowing and its spacer views,
+        // and omitting the padding misplaced cells by that
+        // amount — thumbnails rendered squashed into slivers
+        // at the window edge during a fast scrub.
         getItemLayout={(_, index) => ({
           length: FILMSTRIP_STRIDE,
-          offset: FILMSTRIP_STRIDE * index,
+          offset: sidePadding + FILMSTRIP_STRIDE * index,
           index,
         })}
         initialNumToRender={14}
         maxToRenderPerBatch={14}
-        windowSize={5}
-        removeClippedSubviews
+        windowSize={7}
+        // removeClippedSubviews stays OFF: on Android it
+        // clips/squashes horizontal cells mid-scroll.
         decelerationRate="fast"
-        snapToInterval={FILMSTRIP_STRIDE}
-        snapToAlignment="start"
-        onScrollBeginDrag={() => onInteract?.()}
-        onScrollEndDrag={settle}
-        onMomentumScrollEnd={settle}
+        // No snapToInterval: the native snap grid fought
+        // the programmatic centring and parked the strip
+        // between thumbnails. settle() centres exactly.
+        contentOffset={{ x: initialOffset, y: 0 }}
+        scrollEventThrottle={16}
+        onScroll={(event) => {
+          offsetRef.current = event.nativeEvent.contentOffset.x;
+        }}
+        onScrollBeginDrag={() => {
+          draggingRef.current = true;
+          onInteract?.();
+        }}
+        onScrollEndDrag={(event) => {
+          draggingRef.current = false;
+          const velocityX = event.nativeEvent.velocity?.x ?? 0;
+          // Momentum will follow: let onMomentumScrollEnd
+          // settle once, at rest.
+          if (Math.abs(velocityX) > 0.05) return;
+          settle(event);
+        }}
+        onMomentumScrollBegin={() => {
+          momentumRef.current = true;
+        }}
+        onMomentumScrollEnd={(event) => {
+          momentumRef.current = false;
+          settle(event);
+        }}
         contentContainerStyle={{ paddingHorizontal: sidePadding }}
         renderItem={({ item, index }) => (
           <FilmstripThumb
@@ -297,6 +377,8 @@ function ImageThumb({
       style={styles.thumbFill}
       contentFit="cover"
       blurRadius={obscured ? 14 : 0}
+      transition={0}
+      recyclingKey={clip.id}
     />
   );
 }
@@ -330,6 +412,8 @@ function VideoThumb({
           style={styles.thumbFill}
           contentFit="cover"
           blurRadius={obscured ? 14 : 0}
+          transition={0}
+          recyclingKey={clip.id}
         />
       ) : (
         <View style={[styles.thumbFill, { backgroundColor: KindColors.video }]} />
@@ -348,15 +432,19 @@ function VideoThumb({
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingTop: 6, paddingBottom: 2, gap: 4 },
+  wrap: { paddingTop: 6, paddingBottom: 2, gap: 4, height: 6 + 16 + 4 + FILMSTRIP_THUMB + 2 },
   counter: {
     fontFamily: Fonts.mono,
     fontSize: 11.5,
     textAlign: 'center',
   },
   thumb: {
+    // Fixed 58pt at all times — never shrink or grow with
+    // the row, mid-scroll or on selection change.
     width: FILMSTRIP_THUMB,
     height: FILMSTRIP_THUMB,
+    flexShrink: 0,
+    flexGrow: 0,
     borderRadius: 14,
     borderWidth: 2,
     marginRight: FILMSTRIP_GAP,
