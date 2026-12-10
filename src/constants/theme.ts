@@ -36,6 +36,12 @@ export const Colors = {
     danger: '#B3372A',
     /** Snippet accent (amber) — snippet card, toggle, fill-in. */
     snippet: '#D97706',
+    /** Vault mustard — the armed private-save state. Deliberately a
+     *  different hue from the idle primary teal, not a darker shade
+     *  of it: teal → darker teal read as "no change" (Femi, Dec 10). */
+    vault: '#E9A13B',
+    /** Glyphs drawn on the vault mustard. */
+    onVault: '#12211D',
     badgeBg: '#E2F3EF',
     badgeText: '#0A5F55',
     boardTagText: '#47635B',
@@ -65,6 +71,8 @@ export const Colors = {
     onPrimary: '#FFFFFF',
     danger: '#B3372A',
     snippet: '#D97706',
+    vault: '#E9A13B',
+    onVault: '#12211D',
     badgeBg: '#123F3A',
     badgeText: '#7DD3C8',
     boardTagText: '#CBD5E1',
