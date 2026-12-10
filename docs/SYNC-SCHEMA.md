@@ -46,6 +46,13 @@ Notes:
 - **Images transfer; files don't.** Image bytes move through presigned S3
   URLs (image extensions only). File clips sync metadata only in v1.
 - **Secrets never sync.** Clips the Mac flags as secrets stay on-device.
+- **Videos never sync (mobile, v1).** A shared video is stored on the
+  phone in a local-only payload shape (`kind: "video"` in the phone's
+  store only — see `VideoClip` in `src/lib/types.ts`). It is not a
+  record in this contract: the kind does not exist on the wire, the
+  push queries exclude it by kind, and the bytes never leave the
+  device. This is a local-store matter, not a contract change — the
+  five wire kinds above are untouched.
 
 ## Transport — AWS (live)
 

@@ -1,4 +1,4 @@
-import { Image } from 'expo-image';
+import { Image, type ImageSource } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
@@ -9,25 +9,28 @@ import { Fonts, KindColors, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
-import { domainOf, isCodeLikeText, isHexColor, relativeTime } from '@/lib/format';
-import type { StoredClip } from '@/lib/types';
+import { domainOf, formatDuration, isCodeLikeText, isHexColor, relativeTime } from '@/lib/format';
+import { type LocalClip, type VideoClip } from '@/lib/types';
+import { cachedVideoPoster, requestVideoPoster } from '@/lib/video';
 
 /**
  * One gallery tile (Design C): a white card with a kind row
  * (coloured dot + uppercase kind label, pin glyph when pinned,
  * ⋯ quick-actions button), the clip rendered by kind — text
  * preview, link title + domain, colour swatch + mono hex, image
- * with badges, file name — and a uniform "<time> · <source>"
+ * with badges, file name, video poster with play + duration
+ * badges — and a uniform "<time> · <source>"
  * footer with the board tag pill. Tapping opens the detail;
  * long-press or ⋯ opens the Clip actions sheet.
  */
 
-export const KIND_LABELS: Record<StoredClip['kind'], string> = {
+export const KIND_LABELS: Record<LocalClip['kind'], string> = {
   text: 'Text',
   link: 'Link',
   image: 'Image',
   color: 'Colour',
   file: 'File',
+  video: 'Video',
 };
 
 // Presigned URLs live 15 minutes; cache per content hash with the
@@ -35,9 +38,10 @@ export const KIND_LABELS: Record<StoredClip['kind'], string> = {
 const urlCache = new Map<string, { url: string; fetchedAt: number }>();
 const URL_TTL_MS = 10 * 60 * 1000;
 
-function useImageUrl(clip: StoredClip, tokens: TokenProvider): string | null {
-  const sha = clip.image?.sha256;
-  const ext = clip.image ? imageExt(clip.image.file) : '';
+function useImageUrl(clip: LocalClip, tokens: TokenProvider): string | null {
+  const image = clip.kind === 'image' ? clip.image : undefined;
+  const sha = image?.sha256;
+  const ext = image ? imageExt(image.file) : '';
 
   // Bytes on this device win: instant, and available before
   // the cloud copy lands (a phone capture used to sit behind
@@ -112,7 +116,7 @@ function useImageUrl(clip: StoredClip, tokens: TokenProvider): string | null {
   return sha && entry?.sha === sha ? entry.url : null;
 }
 
-function sourceLabel(clip: StoredClip): string {
+function sourceLabel(clip: LocalClip): string {
   switch (clip.kind) {
     case 'link':
       return domainOf(clip.text ?? '');
@@ -122,6 +126,8 @@ function sourceLabel(clip: StoredClip): string {
       return clip.file?.name ?? 'File';
     case 'color':
       return clip.sourceApp ?? 'Colour';
+    case 'video':
+      return clip.sourceApp ?? 'Video';
     default:
       return clip.sourceApp ?? 'Text';
   }
@@ -136,10 +142,10 @@ export function ClipTile({
   onFlashDone,
   secret = false,
 }: {
-  clip: StoredClip;
+  clip: LocalClip;
   tokens: TokenProvider;
-  onPress: (clip: StoredClip) => void;
-  onActions: (clip: StoredClip) => void;
+  onPress: (clip: LocalClip) => void;
+  onActions: (clip: LocalClip) => void;
   /** True for the clip that just landed via capture/share — it
    *  plays the Design C flash (teal ring + tint fade) once. */
   fresh?: boolean;
@@ -234,6 +240,8 @@ export function ClipTile({
               </View>
             ) : null}
           </View>
+        ) : clip.kind === 'video' ? (
+          <VideoTileBody clip={clip} when={when} />
         ) : swatch ? (
           <>
             <View style={[styles.swatch, { backgroundColor: swatch }]} />
@@ -295,6 +303,70 @@ export function ClipTile({
         ) : null}
       </ThemedView>
     </Pressable>
+  );
+}
+
+/** A video tile's body: the generated poster frame when the
+ *  video module can produce one, over the same full-bleed
+ *  frame the image tile uses — a centred play badge, the
+ *  "Video · <time>" badge, and the duration badge once the
+ *  duration is known (stored at intake, or learned by the
+ *  poster pass). Without a poster — older binary, or a file
+ *  that won't load — the fallback is a kind-coloured frame
+ *  with the video's name, never a blank tile. */
+function VideoTileBody({ clip, when }: { clip: VideoClip; when: string }) {
+  const theme = useTheme();
+  const [posterResult, setPosterResult] = useState(() => cachedVideoPoster(clip.video.file));
+  useEffect(() => {
+    if (posterResult?.poster) return;
+    let cancelled = false;
+    requestVideoPoster(clip).then((result) => {
+      if (!cancelled && result.poster) setPosterResult(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [clip, posterResult?.poster]);
+  const poster = posterResult?.poster ?? null;
+  const durationMs = clip.video.durationMs ?? posterResult?.durationMs;
+  return (
+    <View style={styles.imageFrame}>
+      {poster ? (
+        // The poster is expo-video's native image reference —
+        // expo-image accepts it as a source directly.
+        <Image source={poster as ImageSource} style={styles.image} contentFit="cover" />
+      ) : (
+        <View style={[styles.videoFallback, { backgroundColor: KindColors.video }]}>
+          <SymbolView
+            name={{ ios: 'play.rectangle.fill', android: 'smart_display', web: 'smart_display' }}
+            size={24}
+            tintColor="#FFFFFF"
+          />
+          <ThemedText numberOfLines={1} style={styles.videoName}>
+            {clip.video.name}
+          </ThemedText>
+        </View>
+      )}
+      <View style={styles.videoPlayBadge}>
+        <SymbolView
+          name={{ ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' }}
+          size={13}
+          tintColor="#FFFFFF"
+        />
+      </View>
+      <View style={styles.imageBadgeLeft}>
+        <ThemedText style={[styles.imageBadgeText, { color: theme.onPrimary }]}>
+          Video · {when}
+        </ThemedText>
+      </View>
+      {durationMs ? (
+        <View style={styles.videoDurationBadge}>
+          <ThemedText style={[styles.imageBadgeText, { color: theme.onPrimary }]}>
+            {formatDuration(durationMs)}
+          </ThemedText>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -360,6 +432,40 @@ const styles = StyleSheet.create({
   },
   imageBadgeText: { fontSize: 10, fontWeight: '700' },
   ocrFlagText: { color: '#4C1D95', fontSize: 9.5, fontWeight: '800' },
+  videoFallback: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+  },
+  videoName: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  videoPlayBadge: {
+    position: 'absolute',
+    left: '50%',
+    top: '50%',
+    marginLeft: -17,
+    marginTop: -17,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(18, 33, 29, 0.66)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoDurationBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    backgroundColor: 'rgba(18, 33, 29, 0.72)',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
   flashTint: {
     position: 'absolute',
     top: 0,

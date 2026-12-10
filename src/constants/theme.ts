@@ -87,6 +87,7 @@ export const KindColors = {
   image: '#8B5CF6',
   color: '#B9CDC9',
   file: '#64748B',
+  video: '#E0526E',
 } as const;
 
 /** Summary-card colours — the same in both palettes. Orange is

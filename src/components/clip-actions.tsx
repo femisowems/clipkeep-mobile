@@ -11,7 +11,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { getSnippetName, type BoardCount } from '@/lib/db';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
-import type { StoredClip } from '@/lib/types';
+import { isVideoClip, type LocalClip } from '@/lib/types';
 
 /**
  * The Clip actions sheet (Design C): opened from a tile's ⋯
@@ -28,9 +28,9 @@ export function ClipActions({
   onClose,
   onFeedback,
 }: {
-  clip: StoredClip | null;
+  clip: LocalClip | null;
   boards: BoardCount[];
-  onMutate: (clip: StoredClip, patch: ClipPatch) => Promise<StoredClip | null>;
+  onMutate: (clip: LocalClip, patch: ClipPatch) => Promise<LocalClip | null>;
   onClose: () => void;
   /** Mockup-toast equivalent: the Gallery surfaces these in
    *  its note line after the sheet closes (Pinned / Moved to …). */
@@ -80,10 +80,20 @@ export function ClipActions({
   if (!clip) return null;
 
   const copyText =
-    clip.kind === 'file' ? null : clip.kind === 'image' ? (clip.ocrText ?? null) : (clip.text ?? null);
+    isVideoClip(clip) || clip.kind === 'file'
+      ? null
+      : clip.kind === 'image'
+        ? (clip.ocrText ?? null)
+        : (clip.text ?? null);
   const isSnippetClip =
-    clip.isSnippet === true && (clip.kind === 'text' || clip.kind === 'link') && !!clip.text;
-  const snippetAsked = isSnippetClip ? askedPlaceholders(clip.text!, snippetName || undefined) : [];
+    !isVideoClip(clip) &&
+    clip.isSnippet === true &&
+    (clip.kind === 'text' || clip.kind === 'link') &&
+    !!clip.text;
+  const snippetAsked =
+    isSnippetClip && !isVideoClip(clip)
+      ? askedPlaceholders(clip.text!, snippetName || undefined)
+      : [];
 
   const finishCopy = () => {
     setCopied(true);
@@ -91,6 +101,7 @@ export function ClipActions({
   };
 
   const copy = async () => {
+    if (isVideoClip(clip)) return;
     if (isSnippetClip) {
       if (snippetAsked.length > 0) {
         setFillOpen(true);
@@ -133,7 +144,9 @@ export function ClipActions({
             : 'Image clip'
           : clip.kind === 'file'
             ? (clip.file?.name ?? '')
-            : (clip.text ?? '');
+            : clip.kind === 'video'
+              ? `Video — ${clip.video.name}`
+              : (clip.text ?? '');
 
   const createBoard = async () => {
     const name = newBoardName.trim();

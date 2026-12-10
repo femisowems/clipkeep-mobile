@@ -15,9 +15,16 @@ import {
   listPendingPush,
   rewriteClipPayload,
 } from './db';
-import { isHexColor } from './format';
+import { formatBytes, isHexColor } from './format';
 import { detectSecret } from './secrets';
-import type { ClipRecord, StoredClip } from './types';
+import { isVideoClip, type ClipRecord, type LocalClip, type StoredClip, type VideoClip } from './types';
+import {
+  MAX_VIDEO_BYTES,
+  deleteLocalVideoFile,
+  localVideoFile,
+  readVideoDurationMs,
+  videosDir,
+} from './video';
 
 /**
  * Deliberate capture (Design C): the clipboard is read only when
@@ -30,7 +37,7 @@ import type { ClipRecord, StoredClip } from './types';
  */
 
 export type CaptureResult =
-  | { status: 'saved'; clip: StoredClip; secret?: boolean }
+  | { status: 'saved'; clip: LocalClip; secret?: boolean }
   | { status: 'duplicate' }
   | { status: 'empty' }
   | { status: 'excluded'; message: string }
@@ -215,7 +222,9 @@ function sameContent(a: ClipRecord, b: ClipRecord): boolean {
 export async function saveRecord(record: ClipRecord): Promise<CaptureResult> {
   if (await getSkipDuplicates()) {
     const latest = await latestClip();
-    if (latest && sameContent(latest, record)) return { status: 'duplicate' };
+    if (latest && !isVideoClip(latest) && sameContent(latest, record)) {
+      return { status: 'duplicate' };
+    }
   }
   let secret = false;
   if (record.text) {
@@ -326,5 +335,114 @@ export async function captureSharedImage(shared: SharedImageFile): Promise<Captu
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     return { status: 'failed', message: `Couldn't save the shared image. ${detail.slice(0, 120)}` };
+  }
+}
+
+// The video containers the intake stores. A shared video in a
+// container outside this set is refused with a note rather
+// than stored under a guessed extension the player can't open.
+const VIDEO_EXT_BY_MIME: Record<string, string> = {
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+  'video/3gpp': '3gp',
+  'video/x-matroska': 'mkv',
+  'video/x-msvideo': 'avi',
+};
+
+export interface SharedVideoFile {
+  path: string;
+  mimeType?: string | null;
+  fileName?: string | null;
+}
+
+function videoExtFor(shared: SharedVideoFile): string | null {
+  const byMime = VIDEO_EXT_BY_MIME[(shared.mimeType ?? '').toLowerCase()];
+  if (byMime) return byMime;
+  const fromName = shared.fileName?.split('.').pop()?.toLowerCase();
+  if (fromName && Object.values(VIDEO_EXT_BY_MIME).includes(fromName)) return fromName;
+  return null;
+}
+
+/** A share-sheet video (video clips v1): the bytes are copied
+ *  into the app's videos directory under the clip's own id —
+ *  the shared cache file is the plugin's to clean up, and the
+ *  shared name is display text, not a path. Phone-only: the
+ *  record is a VideoClip, a shape the sync stream never sees,
+ *  and the push queries exclude its kind outright. The gates
+ *  mirror the other capture paths — the size cap first (with
+ *  a note, never silence), skip-duplicates against the newest
+ *  clip, the history limit after the save. Secret detection
+ *  does not apply: it reads text, and a video carries none
+ *  the funnel can scan. */
+export async function captureSharedVideo(shared: SharedVideoFile): Promise<CaptureResult> {
+  let storedName: string | null = null;
+  try {
+    const ext = videoExtFor(shared);
+    if (!ext) {
+      return { status: 'failed', message: "That shared file isn't a video ClipKeep can store." };
+    }
+    const source = new File(shared.path);
+    if (!source.exists) {
+      return {
+        status: 'failed',
+        message: "Couldn't read that shared video — it may have been moved.",
+      };
+    }
+    const size = source.size ?? 0;
+    if (size === 0) return { status: 'empty' };
+    if (size > MAX_VIDEO_BYTES) {
+      return {
+        status: 'failed',
+        message: `That video is ${formatBytes(size)} — ClipKeep saves videos up to ${formatBytes(MAX_VIDEO_BYTES)}, so it wasn't saved.`,
+      };
+    }
+    const name = shared.fileName?.trim() || `Video.${ext}`;
+    if (await getSkipDuplicates()) {
+      const latest = await latestClip();
+      if (latest && isVideoClip(latest) && latest.video.size === size && latest.video.name === name) {
+        return { status: 'duplicate' };
+      }
+    }
+    const id = randomUUID();
+    storedName = `${id}.${ext}`;
+    const dest = localVideoFile(storedName);
+    videosDir().create({ idempotent: true, intermediates: true });
+    try {
+      source.copy(dest);
+    } catch {
+      // Some providers hand over a file the copy path can't
+      // relocate; stream the bytes through instead.
+      dest.create({ overwrite: true });
+      dest.write(await source.bytes());
+    }
+    const durationMs = await readVideoDurationMs(dest.uri);
+    const now = nowSeconds();
+    const clip: VideoClip = {
+      schema: 1,
+      id,
+      kind: 'video',
+      video: { file: storedName, name, size, durationMs: durationMs ?? undefined },
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
+      board: null,
+      origin: { deviceId: await deviceId(), platform: Platform.OS },
+      deleted: false,
+      rev: 0,
+      serverUpdatedAt: 0,
+    };
+    await insertLocalClip(clip);
+    try {
+      await enforceHistoryLimit(await getHistoryLimit());
+    } catch {
+      // Retention is housekeeping; it never fails a save.
+    }
+    return { status: 'saved', clip };
+  } catch (e) {
+    // A failed save must not leave its copied bytes behind.
+    if (storedName) deleteLocalVideoFile(storedName);
+    const detail = e instanceof Error ? e.message : String(e);
+    return { status: 'failed', message: `Couldn't save the shared video. ${detail.slice(0, 120)}` };
   }
 }

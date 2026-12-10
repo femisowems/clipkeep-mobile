@@ -1,7 +1,8 @@
 import { randomUUID } from 'expo-crypto';
 import * as SQLite from 'expo-sqlite';
 
-import type { StoredClip } from './types';
+import { isVideoClip, type LocalClip, type StoredClip } from './types';
+import { deleteLocalVideoFile } from './video';
 
 /**
  * The local clip store (expo-sqlite). Clips live as one row per
@@ -115,13 +116,15 @@ interface PayloadRow {
   payload: string;
 }
 
-/** All live clips, pinned first, newest first — the gallery order. */
-export async function listClips(): Promise<StoredClip[]> {
+/** All live clips, pinned first, newest first — the gallery
+ *  order. Phone-only video clips ride along: the store holds
+ *  them in the same table, in their own payload shape. */
+export async function listClips(): Promise<LocalClip[]> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
     'SELECT payload FROM clips WHERE deleted = 0 ORDER BY pinned DESC, createdAt DESC',
   );
-  return rows.map((row) => JSON.parse(row.payload) as StoredClip);
+  return rows.map((row) => JSON.parse(row.payload) as LocalClip);
 }
 
 export interface BoardCount {
@@ -163,6 +166,20 @@ export async function countPinned(): Promise<number> {
  *  kept by design, and survive sign-out. */
 export async function wipeLocalStore(): Promise<void> {
   const database = await db();
+  // Video bytes live outside the database — the wipe drops
+  // the whole library, so the files go with their rows, or
+  // they would sit orphaned in the videos directory forever.
+  try {
+    const videoRows = await database.getAllAsync<PayloadRow>(
+      "SELECT payload FROM clips WHERE kind = 'video'",
+    );
+    for (const row of videoRows) {
+      const clip = JSON.parse(row.payload) as LocalClip;
+      if (isVideoClip(clip)) deleteLocalVideoFile(clip.video.file);
+    }
+  } catch {
+    // Fail-soft: the wipe itself must still happen.
+  }
   await database.execAsync(
     `DELETE FROM clips;
      DELETE FROM meta WHERE key NOT IN (
@@ -179,8 +196,11 @@ export async function wipeLocalStore(): Promise<void> {
 /** Insert a clip created on this device. It starts at rev 0 with
  *  dirty=1 — the push pass assigns its server rev. A clip the
  *  capture funnel flagged secret is stored with secret=1: the
- *  push queries exclude it, so it stays on this phone only. */
-export async function insertLocalClip(clip: StoredClip, secret = false): Promise<void> {
+ *  push queries exclude it, so it stays on this phone only.
+ *  A video clip also starts dirty, but the push queries exclude
+ *  kind = 'video' outright — it is phone-only by kind, not by
+ *  flag, and never enters the sync stream. */
+export async function insertLocalClip(clip: LocalClip, secret = false): Promise<void> {
   const database = await db();
   await database.runAsync(
     `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, dirty, secret)
@@ -210,11 +230,13 @@ export async function listSecretClipIds(): Promise<Set<string>> {
 /** Clips with changes the server has not accepted yet, oldest first
  *  (push order). Tombstones are included once the server knows the
  *  clip (rev > 0) — a delete of a never-pushed clip is dropped
- *  locally by mutateClip instead. */
+ *  locally by mutateClip instead. Video rows are excluded by
+ *  kind: a video is phone-only and must never enter the sync
+ *  stream, whatever its dirty flag says. */
 export async function listPendingPush(): Promise<StoredClip[]> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
-    'SELECT payload FROM clips WHERE dirty = 1 AND secret = 0 AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC',
+    "SELECT payload FROM clips WHERE dirty = 1 AND secret = 0 AND kind != 'video' AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
   );
   return rows.map((row) => JSON.parse(row.payload) as StoredClip);
 }
@@ -222,7 +244,7 @@ export async function listPendingPush(): Promise<StoredClip[]> {
 export async function countPendingPush(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND secret = 0 AND (deleted = 0 OR rev > 0)',
+    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND secret = 0 AND kind != 'video' AND (deleted = 0 OR rev > 0)",
   );
   return row?.n ?? 0;
 }
@@ -280,12 +302,12 @@ export async function rewriteClipPayload(clip: StoredClip): Promise<void> {
 }
 
 /** The newest live clip, for capture de-duplication. */
-export async function latestClip(): Promise<StoredClip | null> {
+export async function latestClip(): Promise<LocalClip | null> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
     'SELECT payload FROM clips WHERE deleted = 0 ORDER BY createdAt DESC LIMIT 1',
   );
-  return rows.length > 0 ? (JSON.parse(rows[0].payload) as StoredClip) : null;
+  return rows.length > 0 ? (JSON.parse(rows[0].payload) as LocalClip) : null;
 }
 
 /** This device's stable id, minted on first use (record origins). */
@@ -320,27 +342,38 @@ export async function mutateClip(
     isSnippet?: boolean;
     text?: string;
   },
-): Promise<StoredClip | null> {
+): Promise<LocalClip | null> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
     'SELECT payload FROM clips WHERE id = ?',
     id,
   );
   if (rows.length === 0) return null;
-  const clip = JSON.parse(rows[0].payload) as StoredClip;
+  const clip = JSON.parse(rows[0].payload) as LocalClip;
   if (patch.pinned !== undefined) clip.pinned = patch.pinned;
   if (patch.board !== undefined) clip.board = patch.board;
   if (patch.deleted !== undefined) clip.deleted = patch.deleted;
   // A text edit rewrites the payload's text only — id, createdAt,
   // pin, board and the snippet flag all ride along untouched.
-  if (patch.text !== undefined) clip.text = patch.text;
+  // (Text edits and snippet marks are wire-record concepts; a
+  // phone-only video clip has neither.)
+  if (patch.text !== undefined && !isVideoClip(clip)) clip.text = patch.text;
   // Snippets: unmarking deletes the key outright — "absent" is
   // the one canonical spelling of "not a snippet" on the wire.
-  if (patch.isSnippet !== undefined) {
+  if (patch.isSnippet !== undefined && !isVideoClip(clip)) {
     if (patch.isSnippet) clip.isSnippet = true;
     else delete clip.isSnippet;
   }
   clip.updatedAt = Math.floor(Date.now() / 1000);
+  if (clip.deleted && isVideoClip(clip)) {
+    // A video's bytes are its content and its storage cost:
+    // deleting the clip deletes the file, whichever delete
+    // path got here (detail, actions sheet, the history
+    // limit, Clear history). The row itself is dropped just
+    // below — a video is always rev 0, there is no server
+    // copy to tombstone for.
+    deleteLocalVideoFile(clip.video.file);
+  }
   if (clip.deleted && clip.rev === 0) {
     await database.runAsync('DELETE FROM clips WHERE id = ?', id);
     return null;
