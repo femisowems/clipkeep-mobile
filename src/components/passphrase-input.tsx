@@ -63,6 +63,7 @@ export function PassphraseInput({
   onChangeText,
   placeholder,
   pin = false,
+  autoFocus = false,
   returnKeyType,
   onSubmitEditing,
   style,
@@ -73,6 +74,7 @@ export function PassphraseInput({
   placeholder: string;
   /** Numeric PIN entry: number pad, digits only. */
   pin?: boolean;
+  autoFocus?: boolean;
   returnKeyType?: TextInputProps['returnKeyType'];
   onSubmitEditing?: TextInputProps['onSubmitEditing'];
   style?: StyleProp<ViewStyle>;
@@ -120,6 +122,7 @@ export function PassphraseInput({
               : onChangeText
           }
           keyboardType={pin ? 'number-pad' : 'default'}
+          autoFocus={autoFocus}
           placeholder={placeholder}
           placeholderTextColor={theme.textSecondary}
           // Always secure, never toggled: toggling
