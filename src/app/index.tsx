@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   Image,
+  PanResponder,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -1047,13 +1049,73 @@ function SwipeSaveButton({
   onSave: () => void;
 }) {
   const theme = useTheme();
-  const willToggle = false;
+  const [translateX] = useState(() => new Animated.Value(0));
+  const [willToggle, setWillToggle] = useState(false);
+  // A drag must never double-fire as the tap that follows it.
+  const suppressTapUntil = useRef(0);
+
+  const springBack = useEffectEvent(() => {
+    setWillToggle(false);
+    Animated.spring(translateX, {
+      toValue: 0,
+      useNativeDriver: true,
+      bounciness: 6,
+      speed: 18,
+    }).start();
+  });
+  const shouldSwipe = useEffectEvent(
+    (dx: number, dy: number) =>
+      !capturing && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4,
+  );
+  const swipeMove = useEffectEvent((dx: number) => {
+    // Progress toward toggling: right when idle (arm), left
+    // when armed (disarm). Past the threshold the button
+    // resists, so the arm point is felt in the drag as well
+    // as seen in the label.
+    const direction = armed ? -1 : 1;
+    const progress = dx * direction;
+    const capped =
+      progress > SWIPE_ARM_THRESHOLD
+        ? SWIPE_ARM_THRESHOLD + Math.min(28, (progress - SWIPE_ARM_THRESHOLD) * 0.25)
+        : Math.max(progress, -24);
+    translateX.setValue(capped * direction);
+    const will = progress >= SWIPE_ARM_THRESHOLD;
+    if (will !== willToggle) setWillToggle(will);
+  });
+  const swipeRelease = useEffectEvent((dx: number) => {
+    if (Math.abs(dx) > 12) {
+      suppressTapUntil.current = Date.now() + 350;
+    }
+    const progress = dx * (armed ? -1 : 1);
+    if (progress >= SWIPE_ARM_THRESHOLD) {
+      if (armed) onDisarm();
+      else onArm();
+    }
+    springBack();
+  });
+
+  // One responder for the component's life, so its gesture
+  // state survives the willToggle re-render mid-drag; the
+  // effect events above keep its callbacks on current props.
+  const [panResponder] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) => shouldSwipe(gesture.dx, gesture.dy),
+      onPanResponderGrant: () => {
+        translateX.stopAnimation();
+      },
+      onPanResponderMove: (_event, gesture) => swipeMove(gesture.dx),
+      onPanResponderRelease: (_event, gesture) => swipeRelease(gesture.dx),
+      onPanResponderTerminate: () => springBack(),
+    }),
+  );
+
   const handlePress = () => {
+    if (Date.now() < suppressTapUntil.current) return;
     onSave();
   };
 
   return (
-    <View style={styles.swipeWrap}>
+    <View style={styles.swipeWrap} {...panResponder.panHandlers}>
       <View
         style={[
           styles.swipeTrack,
@@ -1069,7 +1131,7 @@ function SwipeSaveButton({
           {armed ? 'Cancel' : 'Private'}
         </ThemedText>
       </View>
-      <View>
+      <Animated.View style={{ transform: [{ translateX }] }}>
         <Pressable
           onPress={handlePress}
           disabled={capturing}
@@ -1155,7 +1217,7 @@ function SwipeSaveButton({
             />
           </Pressable>
         ) : null}
-      </View>
+      </Animated.View>
     </View>
   );
 }
