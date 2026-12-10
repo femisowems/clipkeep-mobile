@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import type { ClipRoom } from '@/lib/db';
+import { protectedRoomEnabled, type ClipRoom } from '@/lib/db';
 import { useVault, VAULT_COUNTDOWN_VISIBLE_SECONDS } from '@/lib/vault';
 
 /**
@@ -72,23 +72,29 @@ export function ProtectedStrip({
           size={14}
           tintColor={locked ? theme.textSecondary : theme.primary}
         />
-        {segment(
-          'sensitive',
-          'Sensitive',
-          sensitiveCount,
-          { ios: 'key.fill', android: 'vpn_key', web: 'vpn_key' },
-          theme.primary,
-        )}
-        <ThemedText themeColor="textSecondary" style={styles.dot}>
-          ·
-        </ThemedText>
-        {segment(
-          'private',
-          'Private',
-          privateCount,
-          { ios: 'eye.slash.fill', android: 'visibility_off', web: 'visibility_off' },
-          theme.vault,
-        )}
+        {protectedRoomEnabled(vault.protectedRooms, 'sensitive')
+          ? segment(
+              'sensitive',
+              'Sensitive',
+              sensitiveCount,
+              { ios: 'key.fill', android: 'vpn_key', web: 'vpn_key' },
+              theme.primary,
+            )
+          : null}
+        {vault.protectedRooms === 'both' ? (
+          <ThemedText themeColor="textSecondary" style={styles.dot}>
+            ·
+          </ThemedText>
+        ) : null}
+        {protectedRoomEnabled(vault.protectedRooms, 'private')
+          ? segment(
+              'private',
+              'Private',
+              privateCount,
+              { ios: 'eye.slash.fill', android: 'visibility_off', web: 'visibility_off' },
+              theme.vault,
+            )
+          : null}
         <View style={styles.spacer} />
         {!locked && vault.secondsLeft <= VAULT_COUNTDOWN_VISIBLE_SECONDS ? (
           <View

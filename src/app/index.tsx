@@ -173,9 +173,20 @@ export default function GalleryScreen() {
   // a Settings change applies here immediately; 'none'
   // still leaves Settings → Privacy → Open Protected.
   const showProtectedStrip =
-    vault.protectedAccess === 'both' || vault.protectedAccess === 'strip';
+    vault.protectedRooms !== 'none' &&
+    (vault.protectedAccess === 'both' || vault.protectedAccess === 'strip');
   const showProtectedEdgeTab =
-    vault.protectedAccess === 'both' || vault.protectedAccess === 'edge';
+    vault.protectedRooms !== 'none' &&
+    (vault.protectedAccess === 'both' || vault.protectedAccess === 'edge');
+  // A disabled room never renders: if the chosen room was
+  // turned off in Settings, the drawer shows the enabled
+  // room instead (its clips stay sealed and untouched).
+  const effectiveProtectedRoom: ClipRoom =
+    vault.protectedRooms === 'private'
+      ? 'private'
+      : vault.protectedRooms === 'sensitive'
+        ? 'sensitive'
+        : protectedRoom;
   // The edge tab's vertical position (fraction of height),
   // dragged along the edge and persisted across launches.
   const [edgeTabPosition, setEdgeTabPositionState] = useState(EDGE_TAB_DEFAULT_POSITION);
@@ -194,6 +205,7 @@ export default function GalleryScreen() {
   }, []);
   const openProtected = useCallback(
     (room?: ClipRoom) => {
+      if (vault.protectedRooms === 'none') return;
       if (room) setProtectedRoom(room);
       setProtectedOpenCount((count) => count + 1);
       setProtectedDrawerMounted(true);
@@ -203,7 +215,7 @@ export default function GalleryScreen() {
         void setProtectedDrawerHintSeen(true);
       }
     },
-    [showProtectedDrawerHint],
+    [showProtectedDrawerHint, vault.protectedRooms],
   );
   const closeProtected = useCallback(() => {
     // Fresh gate at close, not just at next open: the typed
@@ -1374,7 +1386,7 @@ export default function GalleryScreen() {
       <ProtectedDrawer
         open={protectedOpen}
         mounted={protectedDrawerMounted}
-        room={protectedRoom}
+        room={effectiveProtectedRoom}
         onRoomChange={setProtectedRoom}
         onOpen={() => openProtected()}
         onClose={closeProtected}
@@ -1387,7 +1399,7 @@ export default function GalleryScreen() {
         onEdgeTabPositionChange={handleEdgeTabPositionChange}
         backEnabled={!selected && !actionsClip}
         onMountedChange={handleProtectedMountedChange}>
-        {protectedRoom === 'sensitive' ? (
+        {effectiveProtectedRoom === 'sensitive' ? (
           <SensitiveRoom
             key={`sensitive-${protectedOpenCount}`}
             clips={sensitiveClips}

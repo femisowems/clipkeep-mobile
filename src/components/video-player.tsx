@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -26,12 +27,33 @@ function NativeVideoPlayer({
   mod,
   uri,
   style,
+  onPlayingChange,
 }: {
   mod: VideoModuleLike;
   uri: string;
   style?: StyleProp<ViewStyle>;
+  onPlayingChange?: (playing: boolean) => void;
 }) {
   const player: VideoPlayerLike = mod.useVideoPlayer(uri);
+  const playingChangeRef = useRef(onPlayingChange);
+  useEffect(() => {
+    playingChangeRef.current = onPlayingChange;
+  }, [onPlayingChange]);
+  // Report playback so Protected rooms can hold auto-lock
+  // off while a Private video plays — never relock
+  // mid-playback. Reports false on unmount/pause/end.
+  useEffect(() => {
+    const report = (playing: boolean) => playingChangeRef.current?.(playing);
+    report(player.playing === true);
+    const subscription =
+      typeof player.addListener === 'function'
+        ? player.addListener('playingChange', (payload) => report(payload.isPlaying))
+        : null;
+    return () => {
+      subscription?.remove();
+      report(false);
+    };
+  }, [player]);
   return (
     <mod.VideoView
       player={player}
@@ -46,9 +68,11 @@ function NativeVideoPlayer({
 export function VideoPlayerView({
   uri,
   style,
+  onPlayingChange,
 }: {
   uri: string | null;
   style?: StyleProp<ViewStyle>;
+  onPlayingChange?: (playing: boolean) => void;
 }) {
   const theme = useTheme();
   const mod = loadVideoModule();
@@ -71,7 +95,7 @@ export function VideoPlayerView({
       </View>
     );
   }
-  return <NativeVideoPlayer mod={mod} uri={uri} style={style} />;
+  return <NativeVideoPlayer mod={mod} uri={uri} style={style} onPlayingChange={onPlayingChange} />;
 }
 
 const styles = StyleSheet.create({

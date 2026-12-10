@@ -8,6 +8,8 @@ import {
   enforceHistoryLimit,
   getExcludeCredentials,
   getHistoryLimit,
+  getProtectedRooms,
+  protectedRoomEnabled,
   getSkipDuplicates,
   insertLocalClip,
   latestClip,
@@ -80,15 +82,38 @@ export interface CaptureOptions {
   privateRoom?: boolean;
 }
 
+type RoomRouting = ClipRoom | null | 'refuse-secret' | 'refuse-private';
+
 function roomForCapture(
   record: ClipRecord,
   options: CaptureOptions | undefined,
-  secret: boolean,
-): ClipRoom | null {
-  if (secret) return 'sensitive';
-  if (options?.privateRoom) return 'private';
+  isSecret: boolean,
+  rooms: Awaited<ReturnType<typeof getProtectedRooms>>,
+): RoomRouting {
+  const sensitiveOn = protectedRoomEnabled(rooms, 'sensitive');
+  const privateOn = protectedRoomEnabled(rooms, 'private');
+  // Detected secret: Sensitive is its home. With Sensitive
+  // off it routes to Private if enabled (sealed the same,
+  // without the 24h expiry); with both rooms off it is
+  // refused outright — never silently dropped into the
+  // open grid, never silently lost.
+  if (isSecret) {
+    if (sensitiveOn) return 'sensitive';
+    return privateOn ? 'private' : 'refuse-secret';
+  }
+  if (options?.privateRoom) {
+    if (privateOn) return 'private';
+    // Manual-add text can land in Sensitive; media cannot.
+    const textKind =
+      record.kind === 'text' || record.kind === 'link' || record.kind === 'color';
+    return textKind && sensitiveOn ? 'sensitive' : 'refuse-private';
+  }
   if (!options?.protect) return null;
-  return record.kind === 'image' || record.kind === 'file' ? 'private' : 'sensitive';
+  if (record.kind === 'image' || record.kind === 'file') {
+    return privateOn ? 'private' : 'refuse-private';
+  }
+  if (sensitiveOn) return 'sensitive';
+  return privateOn ? 'private' : 'refuse-private';
 }
 
 /** The board names Smart Boards may file under: boards clips
@@ -302,7 +327,22 @@ export async function saveRecord(
       secret = true;
     }
   }
-  const room = roomForCapture(record, options, secret);
+  const routing = roomForCapture(record, options, secret, await getProtectedRooms());
+  if (routing === 'refuse-secret') {
+    return {
+      status: 'excluded',
+      message:
+        'That looks like a secret, and Protected rooms are off — not saved. (Settings → Privacy → Protected rooms)',
+    };
+  }
+  if (routing === 'refuse-private') {
+    return {
+      status: 'excluded',
+      message:
+        'Private is off in Settings → Privacy → Protected rooms — not saved privately.',
+    };
+  }
+  const room = routing;
   // A snippet that lands in a Protected room stops being a
   // snippet: the sealed wire form strips isSnippet
   // (protected-sync), so keeping the flag locally would
@@ -635,7 +675,15 @@ export async function captureSharedVideo(
     // the room column moves it out of the open grid into the
     // Vault, and the encrypted push path syncs its bytes
     // sealed (open-grid videos stay phone-only).
-    const room: ClipRoom | null = options?.protect || options?.privateRoom ? 'private' : null;
+    const wantsPrivate = options?.protect || options?.privateRoom;
+    if (wantsPrivate && !protectedRoomEnabled(await getProtectedRooms(), 'private')) {
+      return {
+        status: 'excluded',
+        message:
+          'Private is off in Settings → Privacy → Protected rooms — not saved privately.',
+      };
+    }
+    const room: ClipRoom | null = wantsPrivate ? 'private' : null;
     // Smart Boards: an open-grid video takes the board its
     // source names, same as any clip (a video record carries
     // no source identity and its name is display text, so in
@@ -749,7 +797,15 @@ export async function captureSharedDocument(
     // room, like a video: the room column moves it out of
     // the open grid into the Vault, and the encrypted push
     // path syncs its bytes sealed.
-    const room: ClipRoom | null = options?.protect || options?.privateRoom ? 'private' : null;
+    const wantsPrivate = options?.protect || options?.privateRoom;
+    if (wantsPrivate && !protectedRoomEnabled(await getProtectedRooms(), 'private')) {
+      return {
+        status: 'excluded',
+        message:
+          'Private is off in Settings → Privacy → Protected rooms — not saved privately.',
+      };
+    }
+    const room: ClipRoom | null = wantsPrivate ? 'private' : null;
     // Smart Boards: an open-grid document takes the board
     // its source names, same rule as video (no source
     // identity arrives with a share, so in practice the

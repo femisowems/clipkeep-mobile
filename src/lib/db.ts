@@ -45,6 +45,17 @@ export type DefaultUnlock = 'fingerprint' | 'pin';
  *  keeps an always-available Open Protected row. */
 export const PREF_PROTECTED_ACCESS_KEY = 'prefProtectedAccess';
 export type ProtectedAccess = 'both' | 'strip' | 'edge' | 'none';
+/** Which Protected rooms exist on this device (Settings →
+ *  Privacy → Protected rooms, Dec 10, 2026, at Femi's
+ *  request): both (the default), Private only, Sensitive
+ *  only, or none. A disabled room is hidden everywhere and
+ *  takes no new clips; its existing clips stay stored,
+ *  sealed and synced, untouched, and re-enabling the room
+ *  brings them back exactly as they were. Device-local,
+ *  preserved by the sign-out wipe like the other privacy
+ *  preferences. */
+export const PREF_PROTECTED_ROOMS_KEY = 'prefProtectedRooms';
+export type ProtectedRooms = 'both' | 'private' | 'sensitive' | 'none';
 /** The edge tab's vertical position as a fraction of the
  *  window height (its top edge), dragged up/down along the
  *  right edge and persisted across launches. */
@@ -397,7 +408,8 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_SWIPE_PRIVATE_HINT_SEEN_KEY}',
        '${PREF_PROTECTED_DRAWER_HINT_SEEN_KEY}',
        '${PREF_DEFAULT_UNLOCK_KEY}',
-       '${PREF_PROTECTED_ACCESS_KEY}', '${PREF_EDGE_TAB_POSITION_KEY}',
+       '${PREF_PROTECTED_ACCESS_KEY}', '${PREF_PROTECTED_ROOMS_KEY}',
+       '${PREF_EDGE_TAB_POSITION_KEY}',
        '${PREF_SUMMARY_CARD_STYLE_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}',
        '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}'
@@ -1077,6 +1089,29 @@ export async function getProtectedAccess(): Promise<ProtectedAccess> {
 
 export async function setProtectedAccess(choice: ProtectedAccess): Promise<void> {
   await setMeta(PREF_PROTECTED_ACCESS_KEY, choice);
+}
+
+/** Protected rooms choice. Both unless the user picked
+ *  otherwise in Settings — unset/unrecognised means both. */
+export async function getProtectedRooms(): Promise<ProtectedRooms> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    PREF_PROTECTED_ROOMS_KEY,
+  );
+  const value = row?.value;
+  return value === 'private' || value === 'sensitive' || value === 'none'
+    ? value
+    : 'both';
+}
+
+export async function setProtectedRooms(choice: ProtectedRooms): Promise<void> {
+  await setMeta(PREF_PROTECTED_ROOMS_KEY, choice);
+}
+
+/** Is this room enabled under the Protected rooms choice? */
+export function protectedRoomEnabled(choice: ProtectedRooms, room: ClipRoom): boolean {
+  return choice === 'both' || choice === room;
 }
 
 /** The edge tab's persisted vertical position (fraction of

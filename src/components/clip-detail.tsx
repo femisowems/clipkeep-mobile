@@ -94,6 +94,7 @@ export function ClipDetail({
   const [fillOpen, setFillOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [fullOpen, setFullOpen] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
   const [snippetName, setSnippetName] = useState('');
   const [openNote, setOpenNote] = useState<string | null>(null);
@@ -182,6 +183,7 @@ export function ClipDetail({
     setEditOpen(false);
     setNewBoardName('');
     setOpenNote(null);
+    setVideoPlaying(false);
   }
 
   // Swipe-to-step (Variation D, extended Dec 10, 2026 at
@@ -291,6 +293,34 @@ export function ClipDetail({
     onClose();
   };
 
+  // Auto-lock hold (Femi, Dec 10, 2026): while actively
+  // interacting with a Protected clip — finger down
+  // anywhere on the detail/viewer (scrubbing, swiping,
+  // tapping through) or a Private video playing — the
+  // vault must not auto-lock. Release restarts the full
+  // idle countdown; relock only follows genuine idle.
+  const touchHoldRelease = useRef<(() => void) | null>(null);
+  const beginTouchHold = () => {
+    if (!room || touchHoldRelease.current) return;
+    touchHoldRelease.current = vault.holdAutoLock();
+  };
+  const endTouchHold = () => {
+    touchHoldRelease.current?.();
+    touchHoldRelease.current = null;
+    if (room) vault.poke();
+  };
+  useEffect(() => {
+    if (!room || !videoPlaying) return;
+    return vault.holdAutoLock();
+  }, [room, videoPlaying, vault]);
+  useEffect(
+    () => () => {
+      touchHoldRelease.current?.();
+      touchHoldRelease.current = null;
+    },
+    [],
+  );
+
   if (!clip) return null;
 
   const imageUrl = localUri ?? (fetched?.clipId === clip.id ? fetched.url : null);
@@ -360,7 +390,11 @@ export function ClipDetail({
     <>
       <Modal visible animationType="none" onRequestClose={handleClose}>
       <ThemedView style={styles.container}>
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView
+          style={styles.safeArea}
+          onTouchStart={beginTouchHold}
+          onTouchEnd={endTouchHold}
+          onTouchCancel={endTouchHold}>
           <Animated.View
             style={[styles.swipeArea, { transform: [{ translateX: pageShift }] }]}
             {...stepResponder}>
@@ -467,6 +501,7 @@ export function ClipDetail({
                   <VideoPlayerView
                     uri={localVideoUri(clip)}
                     style={[styles.videoPlayer, room === 'private' && styles.privateMedia]}
+                    onPlayingChange={setVideoPlaying}
                   />
                   <Pressable
                     onPress={() => setFullOpen(true)}
@@ -735,7 +770,11 @@ export function ClipDetail({
       </Modal>
       <Modal visible={fullOpen} animationType="none" onRequestClose={() => setFullOpen(false)}>
         <View style={styles.fullViewBackdrop}>
-          <SafeAreaView style={styles.fullSafeArea}>
+          <SafeAreaView
+            style={styles.fullSafeArea}
+            onTouchStart={beginTouchHold}
+            onTouchEnd={endTouchHold}
+            onTouchCancel={endTouchHold}>
             <View style={styles.fullTopBar}>
               <Pressable
                 onPress={() => setFullOpen(false)}
@@ -779,7 +818,11 @@ export function ClipDetail({
                 // swipe on the picture steps clips. (Inside
                 // the system fullscreen player no JS gesture
                 // can reach — use this viewer to swipe.)
-                <VideoPlayerView uri={localVideoUri(clip)} style={styles.fullVideo} />
+                <VideoPlayerView
+                  uri={localVideoUri(clip)}
+                  style={styles.fullVideo}
+                  onPlayingChange={setVideoPlaying}
+                />
               ) : clip.kind === 'image' ? (
                 <Pressable
                   style={styles.fullTapArea}

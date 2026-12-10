@@ -73,6 +73,13 @@ export interface VideoPoster {
 
 export interface VideoPlayerLike {
   status: string;
+  /** True while playing (expo-video). Optional in the
+   *  structural type: older shapes may not carry it. */
+  playing?: boolean;
+  addListener?: (
+    event: 'playingChange',
+    listener: (payload: { isPlaying: boolean }) => void,
+  ) => { remove: () => void };
   /** Seconds; 0 until the asset is ready. */
   duration: number;
   generateThumbnailsAsync: (
