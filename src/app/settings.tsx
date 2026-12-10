@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { PassphraseInput } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, Fonts, Spacing, TypeScale } from '@/constants/theme';
@@ -149,8 +150,8 @@ export default function SettingsScreen() {
   };
 
   const applyPassphraseChange = async () => {
-    if (newPass.length < 8) {
-      setVaultNote('The new passphrase needs at least 8 characters.');
+    if (!newPass) {
+      setVaultNote('Enter a new passphrase.');
       return;
     }
     // Rotation destroys the old key, so anything still sealed
@@ -553,25 +554,19 @@ export default function SettingsScreen() {
                 <>
                   {changingPass ? (
                     <View style={styles.vaultForm}>
-                      <TextInput
+                      <PassphraseInput
                         value={currentPass}
                         onChangeText={setCurrentPass}
                         placeholder="Current passphrase"
-                        placeholderTextColor={theme.textSecondary}
-                        secureTextEntry
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        style={[styles.vaultInput, { color: theme.text, borderColor: theme.border }]}
+                        style={styles.vaultInput}
+                        inputStyle={styles.vaultInputText}
                       />
-                      <TextInput
+                      <PassphraseInput
                         value={newPass}
                         onChangeText={setNewPass}
                         placeholder="New passphrase"
-                        placeholderTextColor={theme.textSecondary}
-                        secureTextEntry
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        style={[styles.vaultInput, { color: theme.text, borderColor: theme.border }]}
+                        style={styles.vaultInput}
+                        inputStyle={styles.vaultInputText}
                         returnKeyType="done"
                         onSubmitEditing={() => void applyPassphraseChange()}
                       />
@@ -817,10 +812,11 @@ const styles = StyleSheet.create({
   rowTitle: { ...TypeScale.rowTitle },
   vaultForm: { gap: Spacing.two },
   vaultInput: {
-    borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: 9,
+  },
+  vaultInputText: {
     fontSize: 14,
     fontFamily: Fonts.sans,
   },

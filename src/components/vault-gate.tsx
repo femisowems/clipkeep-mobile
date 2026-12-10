@@ -1,7 +1,8 @@
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput } from 'react-native';
+import { Pressable, ScrollView, StyleSheet } from 'react-native';
 
+import { PassphraseInput } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -82,8 +83,8 @@ export function VaultGate({
   };
 
   const setup = async () => {
-    if (passphrase.length < 8) {
-      setError('Use at least 8 characters — this passphrase protects everything in both rooms.');
+    if (!passphrase) {
+      setError('Enter a passphrase — it protects everything in both rooms.');
       return;
     }
     if (passphrase !== confirm) {
@@ -119,25 +120,19 @@ export function VaultGate({
           on this device — it is never sent anywhere, and the same passphrase unlocks your
           Protected rooms on your other devices. There is no recovery if you forget it.
         </ThemedText>
-        <TextInput
+        <PassphraseInput
           value={passphrase}
           onChangeText={setPassphrase}
           placeholder="Vault passphrase"
-          placeholderTextColor={theme.textSecondary}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+          style={styles.input}
+          inputStyle={styles.inputText}
         />
-        <TextInput
+        <PassphraseInput
           value={confirm}
           onChangeText={setConfirm}
           placeholder="Repeat it"
-          placeholderTextColor={theme.textSecondary}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+          style={styles.input}
+          inputStyle={styles.inputText}
           returnKeyType="done"
           onSubmitEditing={setup}
         />
@@ -192,15 +187,12 @@ export function VaultGate({
           </ThemedText>
         </Pressable>
       ) : null}
-      <TextInput
+      <PassphraseInput
         value={passphrase}
         onChangeText={setPassphrase}
         placeholder="Vault passphrase"
-        placeholderTextColor={theme.textSecondary}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+        style={styles.input}
+        inputStyle={styles.inputText}
         returnKeyType="done"
         onSubmitEditing={tryPassphrase}
       />
@@ -230,12 +222,11 @@ const styles = StyleSheet.create({
   body: { textAlign: 'center', lineHeight: 19 },
   input: {
     alignSelf: 'stretch',
-    borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: Spacing.three,
     paddingVertical: 11,
-    fontSize: 15,
   },
+  inputText: { fontSize: 15 },
   primaryButton: {
     alignSelf: 'stretch',
     borderRadius: 14,
