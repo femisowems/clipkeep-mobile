@@ -27,7 +27,7 @@ import { useSession } from './session';
  * both screens, so the arm, the in-flight flag, the
  * feedback note, and the swipe hint live here — one
  * instance, whichever screen is showing. The Gallery
- * listens for `lastCapture` to reload / flash the new clip;
+ * registers a capture handler to reload / flash the clip;
  * everything else (clipboard read, room routing, sync,
  * note wording) is exactly the Gallery's old capture().
  */
@@ -56,7 +56,9 @@ interface CaptureContextValue {
   armPrivateSave: () => void;
   disarmPrivateSave: () => void;
   capture: () => Promise<void>;
-  lastCapture: CaptureEvent | null;
+  /** The Gallery registers here to reload / flash the
+   *  landed clip; called synchronously from capture(). */
+  registerCaptureHandler: (handler: ((event: CaptureEvent) => void) | null) => void;
 }
 
 const CaptureContext = createContext<CaptureContextValue | null>(null);
@@ -67,8 +69,8 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
   const [capturing, setCapturing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [showSwipeHint, setShowSwipeHint] = useState(false);
-  const [lastCapture, setLastCapture] = useState<CaptureEvent | null>(null);
   const seqRef = useRef(0);
+  const handlerRef = useRef<((event: CaptureEvent) => void) | null>(null);
   const capturingRef = useRef(false);
 
   useEffect(() => {
@@ -83,17 +85,24 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
 
   const armPrivateSave = useCallback(() => {
     setArmed(true);
-    setShowSwipeHint((show) => {
-      if (show) void setSwipePrivateHintSeen(true);
-      return false;
-    });
-  }, []);
+    if (showSwipeHint) {
+      setShowSwipeHint(false);
+      void setSwipePrivateHintSeen(true);
+    }
+  }, [showSwipeHint]);
 
   const disarmPrivateSave = useCallback(() => setArmed(false), []);
 
+  const registerCaptureHandler = useCallback(
+    (handler: ((event: CaptureEvent) => void) | null) => {
+      handlerRef.current = handler;
+    },
+    [],
+  );
+
   const emit = useCallback((kind: CaptureEvent['kind'], clipId: string | null, room: ClipRoom | null) => {
     seqRef.current += 1;
-    setLastCapture({ seq: seqRef.current, kind, clipId, room });
+    handlerRef.current?.({ seq: seqRef.current, kind, clipId, room });
   }, []);
 
   /** Push, pull, retention — the Gallery's doSync minus the
@@ -171,7 +180,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       armPrivateSave,
       disarmPrivateSave,
       capture,
-      lastCapture,
+      registerCaptureHandler,
     }),
     [
       armed,
@@ -181,7 +190,7 @@ export function CaptureProvider({ children }: { children: ReactNode }) {
       armPrivateSave,
       disarmPrivateSave,
       capture,
-      lastCapture,
+      registerCaptureHandler,
     ],
   );
 

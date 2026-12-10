@@ -158,7 +158,7 @@ export default function GalleryScreen() {
   // capture itself are CaptureProvider state, shared with
   // Settings. The Gallery reacts to capture events below
   // (reload, flash the landed clip).
-  const { setNote, capture, lastCapture } = useCapture();
+  const { setNote, capture, registerCaptureHandler } = useCapture();
   // The room of the clip in the detail / actions surfaces
   // (a store column, read on open).
   const [selectedRoom, setSelectedRoom] = useState<ClipRoom | null>(null);
@@ -351,26 +351,27 @@ export default function GalleryScreen() {
   // save just reloads (counts/rooms); don't flash a tile
   // that isn't in the grid. 'refresh' is the post-sync
   // reload, picking up whatever the pull brought in.
-  const handledCaptureSeq = useRef(0);
   useEffect(() => {
-    if (!lastCapture || lastCapture.seq === handledCaptureSeq.current) return;
-    handledCaptureSeq.current = lastCapture.seq;
-    if (lastCapture.kind === 'saved' && lastCapture.clipId && !lastCapture.room) {
-      setError(null);
-      setBoard(null);
-      setPinnedOnly(false);
-      setSnippetsOnly(false);
-      setQuery('');
-      setView('grid');
-      setProtectedOpen(false);
-      void reload().then(() => {
-        setFreshId(lastCapture.clipId);
-        listRef.current?.scrollToOffset({ offset: 0, animated: true });
-      });
-    } else {
-      void reload();
-    }
-  }, [lastCapture, reload]);
+    registerCaptureHandler((event) => {
+      if (event.kind === 'saved' && event.clipId && !event.room) {
+        const clipId = event.clipId;
+        setError(null);
+        setBoard(null);
+        setPinnedOnly(false);
+        setSnippetsOnly(false);
+        setQuery('');
+        setView('grid');
+        setProtectedOpen(false);
+        void reload().then(() => {
+          setFreshId(clipId);
+          listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        });
+      } else {
+        void reload();
+      }
+    });
+    return () => registerCaptureHandler(null);
+  }, [registerCaptureHandler, reload]);
 
   // The Quick Settings tile lands here as clipkeep://capture
   // (mapped in +native-intent): the tile tap opens the app and
