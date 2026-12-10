@@ -20,6 +20,12 @@ import { useShareIntent } from 'expo-share-intent';
 import { ClipActions } from '@/components/clip-actions';
 import { ClipDetail, type ClipPatch } from '@/components/clip-detail';
 import { ClipTile } from '@/components/clip-tile';
+import {
+  FILTER_KINDS,
+  KindFilterSheet,
+  filterKindOf,
+  type FilterKind,
+} from '@/components/kind-filter-sheet';
 import { PrivateRoom } from '@/components/private-room';
 import { ProtectedBand } from '@/components/protected-band';
 import { ProtectedDrawer } from '@/components/protected-drawer';
@@ -203,6 +209,13 @@ export default function GalleryScreen() {
   const [actionsRoom, setActionsRoom] = useState<ClipRoom | null>(null);
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  // Kind filter (Filter Variation B, Dec 10, 2026):
+  // session-only Gallery state, ANDed with the summary
+  // cards, board, and search. Switching cards or searching
+  // keeps it; a landed capture clears it so the new clip
+  // is never hidden by its own save.
+  const [kindFilter, setKindFilter] = useState<FilterKind[]>([]);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [creatingBoard, setCreatingBoard] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
   const [syncing, setSyncing] = useState(false);
@@ -419,6 +432,7 @@ export default function GalleryScreen() {
         setBoard(null);
         setPinnedOnly(false);
         setSnippetsOnly(false);
+        setKindFilter([]);
         setQuery('');
         setView('grid');
         setProtectedOpen(false);
@@ -529,6 +543,7 @@ export default function GalleryScreen() {
       // Land like a clipboard capture: filters reset so the new
       // clip is at the top of the grid, flashing.
       const landOnClip = async (clipId: string) => {
+        setKindFilter([]);
         setBoard(null);
         setPinnedOnly(false);
         setSnippetsOnly(false);
@@ -691,6 +706,12 @@ export default function GalleryScreen() {
     setSnippetsOnly(false);
   }, []);
 
+  const toggleKindFilter = useCallback((kind: FilterKind) => {
+    setKindFilter((current) =>
+      current.includes(kind) ? current.filter((k) => k !== kind) : [...current, kind],
+    );
+  }, []);
+
   const createBoard = useCallback(async () => {
     const name = newBoardName.trim();
     if (!name) return;
@@ -726,7 +747,12 @@ export default function GalleryScreen() {
     return map;
   }, [clips]);
 
-  const visible = useMemo(() => {
+  // The scope the kind filter counts and narrows: summary
+  // card / board / search applied, kind filter not yet.
+  // Counts in the filter sheet come from here, so toggling
+  // a kind predicts the grid. `clips` is the open library
+  // only — Protected-room clips never enter these counts.
+  const scoped = useMemo(() => {
     let out = clips;
     if (board) out = out.filter((clip) => clip.board === board);
     if (pinnedOnly) out = out.filter((clip) => clip.pinned);
@@ -735,6 +761,28 @@ export default function GalleryScreen() {
     if (q) out = out.filter((clip) => matchesQuery(clip, q));
     return out;
   }, [clips, board, pinnedOnly, snippetsOnly, query]);
+
+  const kindCounts = useMemo(() => {
+    const counts: Record<FilterKind, number> = {
+      text: 0,
+      link: 0,
+      image: 0,
+      video: 0,
+      file: 0,
+      color: 0,
+    };
+    for (const clip of scoped) counts[filterKindOf(clip)] += 1;
+    return counts;
+  }, [scoped]);
+
+  const visible = useMemo(() => {
+    if (kindFilter.length === 0) return scoped;
+    return scoped.filter((clip) => kindFilter.includes(filterKindOf(clip)));
+  }, [scoped, kindFilter]);
+
+  const kindFilterLabel = FILTER_KINDS.filter((entry) => kindFilter.includes(entry.kind))
+    .map((entry) => entry.label)
+    .join(', ');
 
   const searching = query.trim().length > 0;
 
@@ -836,13 +884,50 @@ export default function GalleryScreen() {
               returnKeyType="search"
             />
             {searching ? (
-              <Pressable onPress={() => setQuery('')} hitSlop={10}>
+              <Pressable
+                onPress={() => setQuery('')}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search">
                 <ThemedText type="smallBold" themeColor="textSecondary">
                   ✕
                 </ThemedText>
               </Pressable>
             ) : null}
           </ThemedView>
+          <Pressable
+            onPress={() => setFilterOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={
+              kindFilter.length > 0
+                ? `Filter clips, ${kindFilter.length} ${kindFilter.length === 1 ? 'kind' : 'kinds'} selected`
+                : 'Filter clips'
+            }
+            style={({ pressed }) => [
+              styles.filterButton,
+              {
+                backgroundColor: kindFilter.length > 0 ? theme.badgeBg : theme.surface,
+                borderColor: kindFilter.length > 0 ? theme.primary : theme.border,
+              },
+              pressed && styles.pressed,
+            ]}>
+            <SymbolView
+              name={{
+                ios: 'line.3.horizontal.decrease',
+                android: 'filter_list',
+                web: 'filter_list',
+              }}
+              size={20}
+              tintColor={kindFilter.length > 0 ? theme.accentSoft : theme.textSecondary}
+            />
+            {kindFilter.length > 0 ? (
+              <View style={[styles.filterBadge, { backgroundColor: theme.primary }]}>
+                <ThemedText style={[styles.filterBadgeText, { color: theme.onPrimary }]}>
+                  {kindFilter.length}
+                </ThemedText>
+              </View>
+            ) : null}
+          </Pressable>
         </View>
 
         {!searchFocused && !searching ? (
@@ -901,25 +986,57 @@ export default function GalleryScreen() {
           />
         ) : null}
 
-        {(board || pinnedOnly || snippetsOnly) && view === 'grid' ? (
+        {(board || pinnedOnly || snippetsOnly || kindFilter.length > 0 || searching) &&
+        view === 'grid' ? (
           <View style={styles.boardBar}>
-            <Pressable onPress={clearFilters} hitSlop={10}>
-              <ThemedText type="smallBold" themeColor="textSecondary">
-                ‹
-              </ThemedText>
-            </Pressable>
+            {board || pinnedOnly || snippetsOnly ? (
+              <Pressable
+                onPress={clearFilters}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Show all clips">
+                <ThemedText type="smallBold" themeColor="textSecondary">
+                  ‹
+                </ThemedText>
+              </Pressable>
+            ) : null}
             <ThemedText type="smallBold" numberOfLines={1} style={styles.boardBarLabel}>
-              {board ? board : pinnedOnly ? 'Pinned' : 'Snippets'}
+              {board
+                ? board
+                : pinnedOnly
+                  ? 'Pinned'
+                  : snippetsOnly
+                    ? 'Snippets'
+                    : searching
+                      ? 'Search'
+                      : 'Filtered'}
               {'  '}
               <ThemedText type="small" themeColor="textSecondary">
                 · {visible.length} {visible.length === 1 ? 'clip' : 'clips'}
+                {kindFilter.length > 0 ? ` · ${kindFilterLabel}` : ''}
               </ThemedText>
             </ThemedText>
-            <Pressable onPress={clearFilters} hitSlop={10}>
-              <ThemedText type="smallBold" themeColor="textSecondary">
-                ✕ Show all
-              </ThemedText>
-            </Pressable>
+            {kindFilter.length > 0 ? (
+              <Pressable
+                onPress={() => setKindFilter([])}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Clear kind filter">
+                <ThemedText type="smallBold" style={{ color: theme.accentSoft }}>
+                  Clear filter
+                </ThemedText>
+              </Pressable>
+            ) : board || pinnedOnly || snippetsOnly ? (
+              <Pressable
+                onPress={clearFilters}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Show all clips">
+                <ThemedText type="smallBold" themeColor="textSecondary">
+                  ✕ Show all
+                </ThemedText>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -1040,8 +1157,10 @@ export default function GalleryScreen() {
               syncing ? undefined : (
                 <View style={styles.empty}>
                   <ThemedText type="subtitle">
-                    {searching
-                      ? 'No matches'
+                    {kindFilter.length > 0
+                      ? 'No clips match this filter'
+                      : searching
+                        ? 'No matches'
                       : board
                         ? 'Nothing on this board yet'
                         : pinnedOnly
@@ -1051,16 +1170,33 @@ export default function GalleryScreen() {
                             : 'No clips yet'}
                   </ThemedText>
                   <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
-                    {searching
-                      ? 'Try a different word — search covers clip text, link titles, source apps, and text inside images.'
+                    {kindFilter.length > 0
+                      ? `Nothing here is ${kindFilterLabel.toLowerCase()} in the current view. Clear the filter, or pick different kinds.`
+                      : searching
+                        ? 'Try a different word — search covers clip text, link titles, source apps, and text inside images.'
                       : board
                         ? 'File a clip here from its detail view (Board), or on your Mac.'
                         : pinnedOnly
                           ? 'Pin a clip from its detail view and it will live here.'
                           : snippetsOnly
                             ? 'Mark a text or link clip as a snippet from its detail view, write {placeholders} into it, and it will live here.'
-                            : 'Copy something anywhere, then tap Save current clipboard below. Clips from your Mac appear here too once sync is on there (Settings → Account).'}
+                            : 'Copy something anywhere, then tap + below to save it — or add a clip by hand. Clips from your Mac appear here too once sync is on there (Settings → Account).'}
                   </ThemedText>
+                  {kindFilter.length > 0 ? (
+                    <Pressable
+                      onPress={() => setKindFilter([])}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear kind filter"
+                      style={({ pressed }) => [
+                        styles.emptyClear,
+                        { backgroundColor: theme.primary },
+                        pressed && styles.pressed,
+                      ]}>
+                      <ThemedText type="smallBold" style={{ color: theme.onPrimary }}>
+                        Clear filter
+                      </ThemedText>
+                    </Pressable>
+                  ) : null}
                 </View>
               )
             }
@@ -1068,6 +1204,15 @@ export default function GalleryScreen() {
         )}
 
       </AnimatedSafeAreaView>
+
+      <KindFilterSheet
+        visible={filterOpen}
+        counts={kindCounts}
+        selected={kindFilter}
+        onToggle={toggleKindFilter}
+        onClear={() => setKindFilter([])}
+        onClose={() => setFilterOpen(false)}
+      />
 
       <ProtectedDrawer
         open={protectedOpen}
@@ -1182,8 +1327,35 @@ const styles = StyleSheet.create({
   boardsHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   boardsTitle: { fontSize: 16, fontWeight: '800', flex: 1 },
   sectionLabel: { fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginTop: Spacing.one },
-  searchWrap: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+  },
+  filterButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    minWidth: 19,
+    height: 19,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  filterBadgeText: { fontSize: 11, fontWeight: '800' },
   searchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 14,
@@ -1280,4 +1452,10 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.six,
   },
   emptyText: { textAlign: 'center', lineHeight: 20 },
+  emptyClear: {
+    borderRadius: 999,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
+    marginTop: Spacing.two,
+  },
 });
