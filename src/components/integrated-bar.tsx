@@ -33,6 +33,14 @@ import { useCapture } from '@/lib/capture-context';
  * a quarter of the action's width, with the same resist
  * past the threshold so the arm point is felt).
  *
+ * The action is icon-only (Femi, Dec 10, 2026 — the
+ * "Save clipboard" label truncated against the swipe
+ * chevrons): a large centred + when idle, a lock on the
+ * darker vault teal when armed, and the destination
+ * glyph previewed once a drag passes the threshold.
+ * The words live in the hint above the bar and in the
+ * accessibility label, not on the button.
+ *
  * Rendered as an overlay by AppTabs (the navigator's own
  * tab bar is hidden); screens pad their scroll content
  * clear of it. Capture state lives in CaptureProvider, so
@@ -153,7 +161,7 @@ function SwipeSaveButton() {
     // Progress toward toggling: right when idle (arm), left
     // when armed (disarm). Past the threshold the button
     // resists, so the arm point is felt in the drag as well
-    // as seen in the label.
+    // as seen in the glyph swap.
     const direction = armed ? -1 : 1;
     const progress = dx * direction;
     const capped =
@@ -223,13 +231,14 @@ function SwipeSaveButton() {
           { backgroundColor: theme.badgeBg },
         ]}>
         <SymbolView
-          name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
-          size={14}
+          name={
+            armed
+              ? { ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }
+              : { ios: 'lock.fill', android: 'lock', web: 'lock' }
+          }
+          size={16}
           tintColor={theme.primary}
         />
-        <ThemedText type="smallBold" style={{ color: theme.primary }}>
-          {armed ? 'Cancel' : 'Private'}
-        </ThemedText>
       </View>
       <Animated.View style={{ transform: [{ translateX }] }}>
         <Pressable
@@ -254,7 +263,12 @@ function SwipeSaveButton() {
           style={({ pressed }) => [
             styles.captureButton,
             {
-              backgroundColor: armed || willToggle ? theme.primaryDark : theme.primary,
+              // Armed (or about to arm) wears the darker
+              // vault teal; dragging an armed button past
+              // the cancel threshold lightens back to the
+              // idle teal, previewing the disarm.
+              backgroundColor:
+                armed !== willToggle ? theme.primaryDark : theme.primary,
               shadowColor: theme.primary,
             },
             (pressed || capturing) && styles.pressed,
@@ -262,43 +276,31 @@ function SwipeSaveButton() {
           {capturing ? (
             <ActivityIndicator color={theme.onPrimary} />
           ) : (
-            <View style={styles.captureLabelRow}>
-              {armed ? (
-                <SymbolView
-                  name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
-                  size={15}
-                  tintColor={theme.onPrimary}
-                />
-              ) : null}
-              <ThemedText
-                numberOfLines={1}
-                style={[styles.captureLabelText, { color: theme.onPrimary }]}>
-                {armed
+            <SymbolView
+              name={
+                armed
                   ? willToggle
-                    ? 'Release to cancel'
-                    : 'Save to Private'
+                    ? { ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }
+                    : { ios: 'lock.fill', android: 'lock', web: 'lock' }
                   : willToggle
-                    ? 'Release to arm'
-                    : '＋ Save clipboard'}
-              </ThemedText>
-            </View>
+                    ? { ios: 'lock.fill', android: 'lock', web: 'lock' }
+                    : { ios: 'plus', android: 'add', web: 'add' }
+              }
+              size={30}
+              tintColor={theme.onPrimary}
+            />
           )}
           {!armed && !capturing && !willToggle ? (
             <View style={styles.swipeHintChevrons}>
               <SymbolView
-                name={{ ios: 'lock.open', android: 'lock_open', web: 'lock_open' }}
-                size={13}
-                tintColor={theme.onPrimary}
-              />
-              <SymbolView
                 name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-                size={12}
+                size={11}
                 tintColor={theme.onPrimary}
               />
               <View style={styles.swipeHintChevronOverlap}>
                 <SymbolView
                   name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-                  size={12}
+                  size={11}
                   tintColor={theme.onPrimary}
                 />
               </View>
@@ -364,10 +366,11 @@ const styles = StyleSheet.create({
   tabLabel: { fontSize: 11.5, fontWeight: '700' },
   pressed: { opacity: 0.75 },
   // The raised centre action: lifted above the bar's top
-  // edge, narrower than the old full-width capture button.
+  // edge. Icon-only, so it narrows to a pill — the tabs
+  // either side get the reclaimed width.
   swipeWrap: {
     position: 'relative',
-    width: 184,
+    width: 128,
     marginTop: -22,
   },
   swipeTrack: {
@@ -376,19 +379,16 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderRadius: 18,
+    borderRadius: 28,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
   swipeTrackStart: { justifyContent: 'flex-start' },
   swipeTrackEnd: { justifyContent: 'flex-end' },
   captureButton: {
-    borderRadius: 18,
+    borderRadius: 28,
     minHeight: 56,
-    paddingVertical: 12,
-    paddingHorizontal: 32,
     alignItems: 'center',
     justifyContent: 'center',
     shadowOffset: { width: 0, height: 8 },
@@ -396,18 +396,16 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.32,
     elevation: 6,
   },
-  captureLabelText: { fontSize: 14.5, fontWeight: '800' },
-  captureLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   swipeHintChevrons: {
     position: 'absolute',
-    right: 10,
+    right: 12,
     top: 0,
     bottom: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    opacity: 0.85,
+    opacity: 0.7,
   },
-  swipeHintChevronOverlap: { marginLeft: -7 },
+  swipeHintChevronOverlap: { marginLeft: -6 },
   swipeDismiss: {
     position: 'absolute',
     right: 6,
