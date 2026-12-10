@@ -286,7 +286,7 @@ export function ClipActions({
           </Pressable>
         </Pressable>
       </Modal>
-      <SnippetFill clip={fillOpen ? clip : null} onClose={() => { setFillOpen(false); onClose(); }} />
+      <SnippetFill clip={fillOpen && !isVideoClip(clip) ? clip : null} onClose={() => { setFillOpen(false); onClose(); }} />
     </>
   );
 }

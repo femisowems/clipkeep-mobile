@@ -500,7 +500,7 @@ export default function GalleryScreen() {
     let out = clips;
     if (board) out = out.filter((clip) => clip.board === board);
     if (pinnedOnly) out = out.filter((clip) => clip.pinned);
-    if (snippetsOnly) out = out.filter((clip) => clip.isSnippet === true);
+    if (snippetsOnly) out = out.filter((clip) => !isVideoClip(clip) && clip.isSnippet === true);
     const q = query.trim().toLowerCase();
     if (q) out = out.filter((clip) => matchesQuery(clip, q));
     return out;
