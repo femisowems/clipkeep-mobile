@@ -8,12 +8,12 @@ import {
   enforceHistoryLimit,
   getExcludeCredentials,
   getHistoryLimit,
-  getSecretsLocalOnly,
   getSkipDuplicates,
   insertLocalClip,
   latestClip,
   listPendingPush,
   rewriteClipPayload,
+  type ClipRoom,
 } from './db';
 import { formatBytes, isHexColor } from './format';
 import { detectSecret } from './secrets';
@@ -37,11 +37,27 @@ import {
  */
 
 export type CaptureResult =
-  | { status: 'saved'; clip: LocalClip; secret?: boolean }
+  | { status: 'saved'; clip: LocalClip; secret?: boolean; room?: ClipRoom | null }
   | { status: 'duplicate' }
   | { status: 'empty' }
   | { status: 'excluded'; message: string }
   | { status: 'failed'; message: string };
+
+/** A capture the user explicitly marked private ("Save
+ *  privately" on the capture bar): the clip is born into a
+ *  Protected room — media and files into Private, text into
+ *  Sensitive (the protected text room). Detection still runs
+ *  first: a credential under "Exclude passwords" is refused
+ *  even when marked private. */
+export interface CaptureOptions {
+  protect?: boolean;
+}
+
+function roomForCapture(record: ClipRecord, protect: boolean, secret: boolean): ClipRoom | null {
+  if (secret) return 'sensitive';
+  if (!protect) return null;
+  return record.kind === 'image' || record.kind === 'file' ? 'private' : 'sensitive';
+}
 
 function nowSeconds(): number {
   return Date.now() / 1000;
@@ -214,12 +230,19 @@ function sameContent(a: ClipRecord, b: ClipRecord): boolean {
 /** Save a record through the Settings gates, in order:
  *  duplicate-skipping (unless the user turned it off), then
  *  the Privacy card — a detected credential is refused
- *  outright when "Exclude passwords" is on, and any detected
- *  secret is stored marked secret (this phone only) when
- *  "Sensitive clips stay on this phone" is on — then the
- *  history limit trims the oldest unpinned clips. Detection
- *  only sees text; an image's bytes carry nothing to scan. */
-export async function saveRecord(record: ClipRecord): Promise<CaptureResult> {
+ *  outright when "Exclude passwords" is on — then the room
+ *  assignment: a detected secret is born into the Sensitive
+ *  room (the Protected-rooms model, Dec 10 2026 — it leaves
+ *  the open grid entirely; the pre-rooms "stay on this phone"
+ *  toggle is retired, because protected clips now sync
+ *  encrypted), and a capture marked private is born into its
+ *  kind's room. Then the history limit trims the oldest
+ *  unpinned clips. Detection only sees text; an image's bytes
+ *  carry nothing to scan. */
+export async function saveRecord(
+  record: ClipRecord,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
   if (await getSkipDuplicates()) {
     const latest = await latestClip();
     if (latest && !isVideoClip(latest) && sameContent(latest, record)) {
@@ -236,31 +259,32 @@ export async function saveRecord(record: ClipRecord): Promise<CaptureResult> {
           message: 'That looks like a password or key — not saved. (Settings → Privacy)',
         };
       }
-      if (await getSecretsLocalOnly()) secret = true;
+      secret = true;
     }
   }
+  const room = roomForCapture(record, options?.protect ?? false, secret);
   const stored: StoredClip = { ...record, rev: 0, serverUpdatedAt: 0 };
-  await insertLocalClip(stored, secret);
+  await insertLocalClip(stored, { room });
   try {
     await enforceHistoryLimit(await getHistoryLimit());
   } catch {
     // Retention is housekeeping; it never fails a save.
   }
-  return { status: 'saved', clip: stored, secret };
+  return { status: 'saved', clip: stored, secret, room };
 }
 
 /** The Save-clipboard tap: string content first, image second
  *  (a copied image usually carries no string). */
-export async function captureClipboard(): Promise<CaptureResult> {
+export async function captureClipboard(options?: CaptureOptions): Promise<CaptureResult> {
   try {
     if (await Clipboard.hasStringAsync()) {
       const text = await Clipboard.getStringAsync();
       const record = await recordFromText(text);
-      if (record) return await saveRecord(record);
+      if (record) return await saveRecord(record, options);
     }
     if (await Clipboard.hasImageAsync()) {
       const record = await recordFromClipboardImage();
-      if (record) return await saveRecord(record);
+      if (record) return await saveRecord(record, options);
     }
     return { status: 'empty' };
   } catch (e) {
@@ -272,11 +296,14 @@ export async function captureClipboard(): Promise<CaptureResult> {
 }
 
 /** A share-sheet arrival (text or a URL) takes the same path. */
-export async function captureSharedText(raw: string): Promise<CaptureResult> {
+export async function captureSharedText(
+  raw: string,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
   try {
     const record = await recordFromText(raw);
     if (!record) return { status: 'empty' };
-    return await saveRecord(record);
+    return await saveRecord(record, options);
   } catch {
     return { status: 'failed', message: "Couldn't save what was shared. Try again." };
   }
@@ -307,7 +334,10 @@ export interface SharedImageFile {
  *  content-addressed exactly like a clipboard image (same digest
  *  convention, so the same picture dedupes across both paths),
  *  and save the record through the normal capture funnel. */
-export async function captureSharedImage(shared: SharedImageFile): Promise<CaptureResult> {
+export async function captureSharedImage(
+  shared: SharedImageFile,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
   try {
     const ext = IMAGE_EXT_BY_MIME[(shared.mimeType ?? '').toLowerCase()];
     if (!ext) {
@@ -331,7 +361,7 @@ export async function captureSharedImage(shared: SharedImageFile): Promise<Captu
         height: shared.height ?? undefined,
       },
     };
-    return await saveRecord(record);
+    return await saveRecord(record, options);
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     return { status: 'failed', message: `Couldn't save the shared image. ${detail.slice(0, 120)}` };
@@ -375,7 +405,10 @@ function videoExtFor(shared: SharedVideoFile): string | null {
  *  clip, the history limit after the save. Secret detection
  *  does not apply: it reads text, and a video carries none
  *  the funnel can scan. */
-export async function captureSharedVideo(shared: SharedVideoFile): Promise<CaptureResult> {
+export async function captureSharedVideo(
+  shared: SharedVideoFile,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
   let storedName: string | null = null;
   try {
     const ext = videoExtFor(shared);
@@ -432,13 +465,19 @@ export async function captureSharedVideo(shared: SharedVideoFile): Promise<Captu
       rev: 0,
       serverUpdatedAt: 0,
     };
-    await insertLocalClip(clip);
+    // A video marked private is born into the Private room:
+    // the room column moves it out of the open grid into the
+    // Vault. Its bytes stay phone-only this pass (video clips
+    // are not sync records) — the room marks the intent and
+    // the gate; only the bytes don't travel yet.
+    const room: ClipRoom | null = options?.protect ? 'private' : null;
+    await insertLocalClip(clip, { room });
     try {
       await enforceHistoryLimit(await getHistoryLimit());
     } catch {
       // Retention is housekeeping; it never fails a save.
     }
-    return { status: 'saved', clip };
+    return { status: 'saved', clip, room };
   } catch (e) {
     // A failed save must not leave its copied bytes behind.
     if (storedName) deleteLocalVideoFile(storedName);

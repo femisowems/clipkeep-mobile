@@ -23,6 +23,24 @@ export const PREF_SECRETS_LOCAL_ONLY_KEY = 'prefSecretsLocalOnly';
 export const PREF_EXCLUDE_CREDENTIALS_KEY = 'prefExcludeCredentials';
 export const PREF_HISTORY_LIMIT_KEY = 'prefHistoryLimit';
 
+/** The Protected rooms (Dec 10, 2026): a clip's room is a
+ *  store column, never a payload field — the same discipline
+ *  the secret flag established. 'sensitive' is the room for
+ *  auto-detected text secrets; 'private' is the room for
+ *  user-marked media and files. Room rows are excluded from
+ *  the open Gallery, its boards and its counts: they render
+ *  only inside their room, behind the vault gate. */
+export type ClipRoom = 'sensitive' | 'private';
+
+/** The vault's meta keys: the KDF salt and iteration count,
+ *  and the derived key's check hash. Device-local like the
+ *  preferences — the sign-out wipe preserves them, because
+ *  the vault is this device's copy of the key, not account
+ *  data. The key itself lives in SecureStore. */
+export const VAULT_SALT_KEY = 'vaultSalt';
+export const VAULT_ITER_KEY = 'vaultIter';
+export const VAULT_CHECK_KEY = 'vaultCheck';
+
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 function db(): Promise<SQLite.SQLiteDatabase> {
@@ -61,6 +79,19 @@ function db(): Promise<SQLite.SQLiteDatabase> {
     } catch {
       // Column already present.
     }
+    // Protected rooms migration: the room column supersedes
+    // the secret flag. Rows the detector marked secret are
+    // Sensitive-room rows now (the UPDATE is idempotent, so
+    // running it on every launch is harmless); the secret
+    // column itself stays as the pre-rooms record of the flag.
+    try {
+      await database.execAsync('ALTER TABLE clips ADD COLUMN room TEXT');
+    } catch {
+      // Column already present.
+    }
+    await database.execAsync(
+      "UPDATE clips SET room = 'sensitive' WHERE secret = 1 AND room IS NULL",
+    );
     return database;
   })();
   return dbPromise;
@@ -85,19 +116,42 @@ async function setMeta(key: string, value: string): Promise<void> {
   );
 }
 
+/** Generic meta access for the vault (its salt + key check
+ *  live beside the pull watermark; the derived key itself is
+ *  in SecureStore, never in this table). */
+export async function getMetaValue(key: string): Promise<string | null> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    key,
+  );
+  return row?.value ?? null;
+}
+
+export async function setMetaValue(key: string, value: string): Promise<void> {
+  await setMeta(key, value);
+}
+
 /** Apply one pull page: upsert every row (tombstones included),
- *  then advance the watermark to the page's last rev. */
+ *  then advance the watermark to the page's last rev. A record
+ *  carrying a `protected` envelope lands in its room (the
+ *  column is set from the envelope) with its payload stored
+ *  SEALED, exactly as it arrived — decryption waits for the
+ *  vault. A record arriving without an envelope for a row
+ *  that sits in a room (unprotected on another device) clears
+ *  the room: membership is part of the record's truth. */
 export async function applyPullPage(items: StoredClip[], nextSinceRev: number): Promise<void> {
   const database = await db();
   await database.withTransactionAsync(async () => {
     for (const clip of items) {
       await database.runAsync(
-        `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, room, secret)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            kind = excluded.kind, board = excluded.board, pinned = excluded.pinned,
            deleted = excluded.deleted, createdAt = excluded.createdAt,
-           rev = excluded.rev, payload = excluded.payload`,
+           rev = excluded.rev, payload = excluded.payload,
+           room = excluded.room, secret = excluded.secret`,
         clip.id,
         clip.kind,
         clip.board,
@@ -106,6 +160,8 @@ export async function applyPullPage(items: StoredClip[], nextSinceRev: number): 
         clip.createdAt,
         clip.rev,
         JSON.stringify(clip),
+        clip.protected?.room ?? null,
+        clip.protected?.room === 'sensitive' ? 1 : 0,
       );
     }
   });
@@ -118,13 +174,50 @@ interface PayloadRow {
 
 /** All live clips, pinned first, newest first — the gallery
  *  order. Phone-only video clips ride along: the store holds
- *  them in the same table, in their own payload shape. */
+ *  them in the same table, in their own payload shape.
+ *  Protected-room rows are NOT here: a room clip renders only
+ *  inside its room, behind the vault gate — the open grid,
+ *  search and counts all read through this exclusion. */
 export async function listClips(): Promise<LocalClip[]> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
-    'SELECT payload FROM clips WHERE deleted = 0 ORDER BY pinned DESC, createdAt DESC',
+    'SELECT payload FROM clips WHERE deleted = 0 AND room IS NULL ORDER BY pinned DESC, createdAt DESC',
   );
   return rows.map((row) => JSON.parse(row.payload) as LocalClip);
+}
+
+/** One room's live clips, newest first — the room interiors'
+ *  list. Includes sealed rows (payloads still in their wire
+ *  form, envelope intact): the rooms render those masked and
+ *  materialize them through the vault, never in the open. */
+export async function listRoomClips(room: ClipRoom): Promise<LocalClip[]> {
+  const database = await db();
+  const rows = await database.getAllAsync<PayloadRow>(
+    'SELECT payload FROM clips WHERE deleted = 0 AND room = ? ORDER BY createdAt DESC',
+    room,
+  );
+  return rows.map((row) => JSON.parse(row.payload) as LocalClip);
+}
+
+/** A room's live-clip count, for the Protected band (counts
+ *  are visible while locked — content never is). */
+export async function countRoomClips(room: ClipRoom): Promise<number> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM clips WHERE deleted = 0 AND room = ?',
+    room,
+  );
+  return row?.n ?? 0;
+}
+
+/** The room a clip lives in, or null for the open library. */
+export async function getClipRoom(id: string): Promise<ClipRoom | null> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ room: string | null }>(
+    'SELECT room FROM clips WHERE id = ?',
+    id,
+  );
+  return row?.room === 'sensitive' || row?.room === 'private' ? row.room : null;
 }
 
 export interface BoardCount {
@@ -133,11 +226,12 @@ export interface BoardCount {
 }
 
 /** Boards with live-clip counts, alphabetical — boards are names on
- *  records, there is no separate board list on the wire. */
+ *  records, there is no separate board list on the wire. Room
+ *  rows don't count: a protected clip is not on an open board. */
 export async function listBoards(): Promise<BoardCount[]> {
   const database = await db();
   const rows = await database.getAllAsync<{ board: string; n: number }>(
-    'SELECT board, COUNT(*) AS n FROM clips WHERE deleted = 0 AND board IS NOT NULL GROUP BY board ORDER BY board ASC',
+    'SELECT board, COUNT(*) AS n FROM clips WHERE deleted = 0 AND room IS NULL AND board IS NOT NULL GROUP BY board ORDER BY board ASC',
   );
   return rows.map((row) => ({ name: row.board, count: row.n }));
 }
@@ -145,7 +239,7 @@ export async function listBoards(): Promise<BoardCount[]> {
 export async function countClips(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM clips WHERE deleted = 0',
+    'SELECT COUNT(*) AS n FROM clips WHERE deleted = 0 AND room IS NULL',
   );
   return row?.n ?? 0;
 }
@@ -153,7 +247,7 @@ export async function countClips(): Promise<number> {
 export async function countPinned(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM clips WHERE deleted = 0 AND pinned = 1',
+    'SELECT COUNT(*) AS n FROM clips WHERE deleted = 0 AND room IS NULL AND pinned = 1',
   );
   return row?.n ?? 0;
 }
@@ -186,7 +280,8 @@ export async function wipeLocalStore(): Promise<void> {
        '${SNIPPET_ANSWERS_KEY}', '${SNIPPET_NAME_KEY}',
        '${PREF_SYNC_ENABLED_KEY}', '${PREF_WIFI_ONLY_KEY}',
        '${PREF_SKIP_DUPLICATES_KEY}', '${PREF_SECRETS_LOCAL_ONLY_KEY}',
-       '${PREF_EXCLUDE_CREDENTIALS_KEY}', '${PREF_HISTORY_LIMIT_KEY}'
+       '${PREF_EXCLUDE_CREDENTIALS_KEY}', '${PREF_HISTORY_LIMIT_KEY}',
+       '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}'
      );`,
   );
 }
@@ -194,17 +289,24 @@ export async function wipeLocalStore(): Promise<void> {
 // MARK: - Slice 2: local capture + push bookkeeping
 
 /** Insert a clip created on this device. It starts at rev 0 with
- *  dirty=1 — the push pass assigns its server rev. A clip the
- *  capture funnel flagged secret is stored with secret=1: the
- *  push queries exclude it, so it stays on this phone only.
- *  A video clip also starts dirty, but the push queries exclude
- *  kind = 'video' outright — it is phone-only by kind, not by
- *  flag, and never enters the sync stream. */
-export async function insertLocalClip(clip: LocalClip, secret = false): Promise<void> {
+ *  dirty=1 — the push pass assigns its server rev. A clip born
+ *  into a Protected room carries its room from the first row:
+ *  the room column is set (and the legacy secret flag with it
+ *  for sensitive rows, so the pre-rooms record of the flag
+ *  stays truthful). A video clip also starts dirty, but the
+ *  push queries exclude kind = 'video' outright — it is
+ *  phone-only by kind, not by flag, and never enters the sync
+ *  stream; a video can still be marked Private (room column),
+ *  which moves it out of the open grid into the Vault. */
+export async function insertLocalClip(
+  clip: LocalClip,
+  options?: { secret?: boolean; room?: ClipRoom | null },
+): Promise<void> {
   const database = await db();
+  const room = options?.room ?? (options?.secret ? 'sensitive' : null);
   await database.runAsync(
-    `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, dirty, secret)
-     VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1, ?)`,
+    `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, dirty, secret, room)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
     clip.id,
     clip.kind,
     clip.board,
@@ -212,17 +314,20 @@ export async function insertLocalClip(clip: LocalClip, secret = false): Promise<
     clip.deleted ? 1 : 0,
     clip.createdAt,
     JSON.stringify({ ...clip, rev: 0 }),
-    secret ? 1 : 0,
+    room === 'sensitive' ? 1 : 0,
+    room,
   );
 }
 
-/** Ids of the live clips marked secret (this phone only). The
- *  flag is deliberately not part of the record, so the UI asks
- *  for the id set when it needs to badge them. */
+/** Ids of the live clips in the Sensitive room. The room is a
+ *  store column, not a record field, so the UI asks for the id
+ *  set when it needs it. (Pre-rooms this was the secret badge
+ *  set; sensitive clips live in their room now, not badged in
+ *  the open grid.) */
 export async function listSecretClipIds(): Promise<Set<string>> {
   const database = await db();
   const rows = await database.getAllAsync<{ id: string }>(
-    'SELECT id FROM clips WHERE secret = 1 AND deleted = 0',
+    "SELECT id FROM clips WHERE room = 'sensitive' AND deleted = 0",
   );
   return new Set(rows.map((row) => row.id));
 }
@@ -232,11 +337,16 @@ export async function listSecretClipIds(): Promise<Set<string>> {
  *  clip (rev > 0) — a delete of a never-pushed clip is dropped
  *  locally by mutateClip instead. Video rows are excluded by
  *  kind: a video is phone-only and must never enter the sync
- *  stream, whatever its dirty flag says. */
+ *  stream, whatever its dirty flag says. Protected-room rows
+ *  are excluded here too — NOT because they never sync (they
+ *  sync fully, Femi's Dec 10 decision), but because they only
+ *  ever travel ENCRYPTED: the encrypted push path lives in
+ *  listPendingProtectedPush, and this plaintext path must never
+ *  see a room row. */
 export async function listPendingPush(): Promise<StoredClip[]> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
-    "SELECT payload FROM clips WHERE dirty = 1 AND secret = 0 AND kind != 'video' AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
+    "SELECT payload FROM clips WHERE dirty = 1 AND secret = 0 AND room IS NULL AND kind != 'video' AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
   );
   return rows.map((row) => JSON.parse(row.payload) as StoredClip);
 }
@@ -244,7 +354,33 @@ export async function listPendingPush(): Promise<StoredClip[]> {
 export async function countPendingPush(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND secret = 0 AND kind != 'video' AND (deleted = 0 OR rev > 0)",
+    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND secret = 0 AND room IS NULL AND kind != 'video' AND (deleted = 0 OR rev > 0)",
+  );
+  return row?.n ?? 0;
+}
+
+/** Protected-room rows awaiting push — the encrypted path's
+ *  input. Payloads come back exactly as stored: plaintext for
+ *  locally-created/mutated rows (the push transform encrypts
+ *  them), still-sealed wire form for pulled rows that picked
+ *  up a local mutation (a delete — the transform passes those
+ *  through as tombstones). Same tombstone rule as the plain
+ *  path: a delete counts once the server knows the clip. */
+export async function listPendingProtectedPush(): Promise<{ clip: StoredClip; room: ClipRoom }[]> {
+  const database = await db();
+  const rows = await database.getAllAsync<{ payload: string; room: string }>(
+    "SELECT payload, room FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind != 'video' AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
+  );
+  return rows.map((row) => ({
+    clip: JSON.parse(row.payload) as StoredClip,
+    room: row.room === 'private' ? 'private' : 'sensitive',
+  }));
+}
+
+export async function countPendingProtectedPush(): Promise<number> {
+  const database = await db();
+  const row = await database.getFirstAsync<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind != 'video' AND (deleted = 0 OR rev > 0)",
   );
   return row?.n ?? 0;
 }
@@ -341,6 +477,10 @@ export async function mutateClip(
     deleted?: boolean;
     isSnippet?: boolean;
     text?: string;
+    /** Move the clip into a Protected room (or out, with
+     *  null). The room lives in the store column, never the
+     *  payload — the patch only steers the column write. */
+    room?: ClipRoom | null;
   },
 ): Promise<LocalClip | null> {
   const database = await db();
@@ -356,11 +496,16 @@ export async function mutateClip(
   // A text edit rewrites the payload's text only — id, createdAt,
   // pin, board and the snippet flag all ride along untouched.
   // (Text edits and snippet marks are wire-record concepts; a
-  // phone-only video clip has neither.)
-  if (patch.text !== undefined && !isVideoClip(clip)) clip.text = patch.text;
+  // phone-only video clip has neither.) A SEALED payload — a
+  // pulled protected record still in wire form — takes neither
+  // patch either: writing plaintext into it would defeat the
+  // envelope. Sealed rows accept only flag/board/room/deleted
+  // patches until the vault materializes them.
+  const sealed = !isVideoClip(clip) && clip.protected !== undefined;
+  if (patch.text !== undefined && !isVideoClip(clip) && !sealed) clip.text = patch.text;
   // Snippets: unmarking deletes the key outright — "absent" is
   // the one canonical spelling of "not a snippet" on the wire.
-  if (patch.isSnippet !== undefined && !isVideoClip(clip)) {
+  if (patch.isSnippet !== undefined && !isVideoClip(clip) && !sealed) {
     if (patch.isSnippet) clip.isSnippet = true;
     else delete clip.isSnippet;
   }
@@ -377,6 +522,19 @@ export async function mutateClip(
   if (clip.deleted && clip.rev === 0) {
     await database.runAsync('DELETE FROM clips WHERE id = ?', id);
     return null;
+  }
+  if (patch.room !== undefined) {
+    // The room is a column, not a payload field: the payload
+    // write below is unchanged, and this write moves the row
+    // between the open library and its room. It rides the
+    // same dirty marking — a room move is a mutation the next
+    // push carries (encrypted, for a room-bound clip).
+    await database.runAsync(
+      'UPDATE clips SET room = ?, secret = ? WHERE id = ?',
+      patch.room,
+      patch.room === 'sensitive' ? 1 : 0,
+      id,
+    );
   }
   await database.runAsync(
     `UPDATE clips SET kind = ?, board = ?, pinned = ?, deleted = ?, createdAt = ?,
@@ -528,6 +686,66 @@ export async function clearAllHistory(): Promise<number> {
   );
   for (const clip of rows) {
     await mutateClip(clip.id, { deleted: true });
+  }
+  return rows.length;
+}
+
+/** Every live Protected-room row with its room — the
+ *  materialization and vault-adoption passes' input. Payloads
+ *  come back exactly as stored (plaintext or sealed). */
+export async function listAllRoomRows(): Promise<{ clip: StoredClip; room: ClipRoom }[]> {
+  const database = await db();
+  const rows = await database.getAllAsync<{ payload: string; room: string }>(
+    'SELECT payload, room FROM clips WHERE room IS NOT NULL AND deleted = 0 ORDER BY createdAt DESC',
+  );
+  return rows.map((row) => ({
+    clip: JSON.parse(row.payload) as StoredClip,
+    room: row.room === 'private' ? 'private' : 'sensitive',
+  }));
+}
+
+/** Set a row's room from a wire truth (an LWW outcome whose
+ *  winning version carries — or dropped — the envelope),
+ *  without dirtying the row: the server already has this
+ *  version. */
+export async function applyWireRoom(id: string, room: ClipRoom | null): Promise<void> {
+  const database = await db();
+  await database.runAsync(
+    'UPDATE clips SET room = ?, secret = ? WHERE id = ?',
+    room,
+    room === 'sensitive' ? 1 : 0,
+    id,
+  );
+}
+
+/** Mark every Protected-room row dirty — the passphrase-change
+ *  re-seal trigger: after the vault rotates to a new key, each
+ *  room row's next push seals it under the new key. */
+export async function markAllRoomRowsDirty(): Promise<void> {
+  const database = await db();
+  await database.runAsync('UPDATE clips SET dirty = 1 WHERE room IS NOT NULL');
+}
+
+/** The Sensitive room's retention: a detected secret deletes
+ *  itself 24 hours after it was copied — the Mac's pattern
+ *  (v2.20.0), applied to the room. Runs through mutateClip, so
+ *  a synced clip's expiry pushes as an ordinary tombstone and
+ *  a never-synced one is dropped outright; sealed rows expire
+ *  by their record's createdAt exactly like materialized ones
+ *  (the createdAt column is readable without decrypting).
+ *  Private-room clips never expire — privacy is intent, not a
+ *  hazard window. Returns how many were purged. */
+export const SENSITIVE_TTL_SECONDS = 24 * 60 * 60;
+
+export async function enforceSensitiveExpiry(nowSeconds?: number): Promise<number> {
+  const database = await db();
+  const cutoff = (nowSeconds ?? Date.now() / 1000) - SENSITIVE_TTL_SECONDS;
+  const rows = await database.getAllAsync<{ id: string }>(
+    "SELECT id FROM clips WHERE deleted = 0 AND room = 'sensitive' AND createdAt < ?",
+    cutoff,
+  );
+  for (const row of rows) {
+    await mutateClip(row.id, { deleted: true });
   }
   return rows.length;
 }

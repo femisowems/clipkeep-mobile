@@ -27,6 +27,7 @@ export function ClipActions({
   onMutate,
   onClose,
   onFeedback,
+  room = null,
 }: {
   clip: LocalClip | null;
   boards: BoardCount[];
@@ -35,6 +36,10 @@ export function ClipActions({
   /** Mockup-toast equivalent: the Gallery surfaces these in
    *  its note line after the sheet closes (Pinned / Moved to …). */
   onFeedback?: (message: string) => void;
+  /** The Protected room this clip lives in, if any (a store
+   *  column the Gallery reads) — decides which room rows the
+   *  sheet offers. */
+  room?: import('@/lib/db').ClipRoom | null;
 }) {
   const theme = useTheme();
   const [page, setPage] = useState<'actions' | 'boards'>('actions');
@@ -201,6 +206,56 @@ export function ClipActions({
                   tint={theme.primary}
                   onPress={() => setPage('boards')}
                 />
+                {room === 'private' ? (
+                  <ActionRow
+                    icon={{ ios: 'lock.open', android: 'lock_open', web: 'lock_open' }}
+                    label="Remove from Private"
+                    tint={theme.primary}
+                    onPress={async () => {
+                      await onMutate(clip, { room: null });
+                      onFeedback?.('Back in your open history');
+                      onClose();
+                    }}
+                  />
+                ) : room === 'sensitive' ? (
+                  <ActionRow
+                    icon={{ ios: 'lock.open', android: 'lock_open', web: 'lock_open' }}
+                    label="Remove from Sensitive"
+                    tint={theme.primary}
+                    onPress={async () => {
+                      await onMutate(clip, { room: null });
+                      onFeedback?.('Back in your open history');
+                      onClose();
+                    }}
+                  />
+                ) : (
+                  <>
+                    {(clip.kind === 'image' || clip.kind === 'file' || clip.kind === 'video') ? (
+                      <ActionRow
+                        icon={{ ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' }}
+                        label="Move to Private"
+                        tint={theme.primary}
+                        onPress={async () => {
+                          await onMutate(clip, { room: 'private' });
+                          onFeedback?.('Moved to your Private vault');
+                          onClose();
+                        }}
+                      />
+                    ) : null}
+                    {clip.kind === 'text' || clip.kind === 'link' || clip.kind === 'color' ? (
+                      <ActionRow
+                        icon={{ ios: 'key', android: 'vpn_key', web: 'vpn_key' }}
+                        label="Move to Sensitive"
+                        tint={theme.primary}
+                        onPress={async () => {
+                          await onMutate(clip, { room: 'sensitive' });
+                          onFeedback?.('Moved to your Sensitive room');
+                          onClose();
+                        }}
+                      />
+                    ) : null}
+                  </>
+                )}
                 <Pressable
                   onPress={async () => {
                     if (confirmingDelete) {

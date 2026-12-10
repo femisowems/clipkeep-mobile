@@ -1,0 +1,226 @@
+import { SymbolView } from 'expo-symbols';
+import { useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { useVault } from '@/lib/vault';
+
+/**
+ * The one gate, shared by both Protected rooms (Dec 10, 2026):
+ * what a room shows while the vault is locked (or not yet set
+ * up). One unlock — biometric when the device offers it and a
+ * key is stored, otherwise the vault passphrase — opens both
+ * rooms for the session; they relock together (backgrounding
+ * or 60 idle seconds, driven by the VaultProvider).
+ *
+ * `onUnlocked` fires after a successful unlock so the owner
+ * can materialize sealed clips before the room renders them.
+ */
+export function VaultGate({
+  roomName,
+  onUnlocked,
+  verifyPassphrase,
+}: {
+  roomName: string;
+  onUnlocked?: () => Promise<void>;
+  /** Passphrase verification for a vault that arrived by sync
+   *  (no local check value yet): tries the derived key
+   *  against a real sealed record. */
+  verifyPassphrase?: (key: Uint8Array) => Promise<boolean>;
+}) {
+  const theme = useTheme();
+  const vault = useVault();
+  const [passphrase, setPassphrase] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const finish = async () => {
+    await onUnlocked?.();
+  };
+
+  const tryBiometrics = async () => {
+    setBusy(true);
+    setError(null);
+    const ok = await vault.unlockWithBiometrics();
+    setBusy(false);
+    if (ok) {
+      await finish();
+    } else {
+      setError(
+        vault.biometricsReady
+          ? 'Biometric unlock didn’t go through — use your vault passphrase.'
+          : 'Biometrics aren’t available here yet — use your vault passphrase.',
+      );
+    }
+  };
+
+  const tryPassphrase = async () => {
+    if (!passphrase) return;
+    setBusy(true);
+    setError(null);
+    const ok = await vault.unlockWithPassphrase(passphrase, verifyPassphrase);
+    setBusy(false);
+    if (ok) {
+      setPassphrase('');
+      await finish();
+    } else {
+      setError('That passphrase doesn’t open this vault.');
+    }
+  };
+
+  const setup = async () => {
+    if (passphrase.length < 8) {
+      setError('Use at least 8 characters — this passphrase protects everything in both rooms.');
+      return;
+    }
+    if (passphrase !== confirm) {
+      setError('The two entries don’t match.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    await vault.setupPassphrase(passphrase);
+    setPassphrase('');
+    setConfirm('');
+    setBusy(false);
+    await finish();
+  };
+
+  if (vault.status === 'loading') return null;
+
+  if (vault.status === 'unconfigured') {
+    return (
+      <View style={styles.wrap}>
+        <SymbolView
+          name={{ ios: 'lock.shield', android: 'lock', web: 'lock' }}
+          size={44}
+          tintColor={theme.primary}
+        />
+        <ThemedText style={styles.title}>Set up your vault</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary" style={styles.body}>
+          {roomName} lives behind a vault passphrase. The passphrase derives the encryption key
+          on this device — it is never sent anywhere, and the same passphrase unlocks your
+          Protected rooms on your other devices. There is no recovery if you forget it.
+        </ThemedText>
+        <TextInput
+          value={passphrase}
+          onChangeText={setPassphrase}
+          placeholder="Vault passphrase"
+          placeholderTextColor={theme.textSecondary}
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+        />
+        <TextInput
+          value={confirm}
+          onChangeText={setConfirm}
+          placeholder="Repeat it"
+          placeholderTextColor={theme.textSecondary}
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+          returnKeyType="done"
+          onSubmitEditing={setup}
+        />
+        {error ? (
+          <ThemedText type="small" style={{ color: theme.danger }}>
+            {error}
+          </ThemedText>
+        ) : null}
+        <Pressable
+          onPress={setup}
+          disabled={busy}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            { backgroundColor: theme.primary },
+            (pressed || busy) && styles.pressed,
+          ]}>
+          <ThemedText style={[styles.primaryLabel, { color: theme.onPrimary }]}>
+            Create vault
+          </ThemedText>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.wrap}>
+      <SymbolView
+        name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }}
+        size={44}
+        tintColor={theme.primary}
+      />
+      <ThemedText style={styles.title}>{roomName} is locked</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary" style={styles.body}>
+        One unlock opens both Protected rooms. They lock again when you leave the app or after
+        a minute idle.
+      </ThemedText>
+      {vault.biometricsReady ? (
+        <Pressable
+          onPress={tryBiometrics}
+          disabled={busy}
+          style={({ pressed }) => [
+            styles.primaryButton,
+            { backgroundColor: theme.primary },
+            (pressed || busy) && styles.pressed,
+          ]}>
+          <ThemedText style={[styles.primaryLabel, { color: theme.onPrimary }]}>
+            Unlock with biometrics
+          </ThemedText>
+        </Pressable>
+      ) : null}
+      <TextInput
+        value={passphrase}
+        onChangeText={setPassphrase}
+        placeholder="Vault passphrase"
+        placeholderTextColor={theme.textSecondary}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+        returnKeyType="done"
+        onSubmitEditing={tryPassphrase}
+      />
+      {error ? (
+        <ThemedText type="small" style={{ color: theme.danger }}>
+          {error}
+        </ThemedText>
+      ) : null}
+      <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
+        <ThemedText type="linkPrimary">Unlock with passphrase</ThemedText>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.six,
+  },
+  title: { fontSize: 17, fontWeight: '800' },
+  body: { textAlign: 'center', lineHeight: 19 },
+  input: {
+    alignSelf: 'stretch',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 11,
+    fontSize: 15,
+  },
+  primaryButton: {
+    alignSelf: 'stretch',
+    borderRadius: 14,
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  primaryLabel: { fontSize: 15, fontWeight: '800' },
+  pressed: { opacity: 0.75 },
+});

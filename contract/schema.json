@@ -1,14 +1,1 @@
-{
-  "comment": "The ClipKeep sync wire contract (schema 1), mirrored from the backend's lambda/shared.ts ClipRecord and the push handler's validation (lambda/push.ts). The Mac's SyncClipRecord (main.swift), the mobile ClipRecord (src/lib/types.ts) and the backend all speak exactly this shape. Change all three together, and this file with them.",
-  "recordKeys": [
-    "schema", "id", "kind", "text", "linkTitle", "image", "ocrText", "file",
-    "sourceApp", "sourceId", "createdAt", "updatedAt", "pinned", "isSnippet", "board",
-    "origin", "deleted"
-  ],
-  "storedExtraKeys": ["rev", "serverUpdatedAt"],
-  "kinds": ["text", "link", "image", "file", "color"],
-  "imageKeys": ["file", "sha256", "width", "height"],
-  "fileKeys": ["name", "size", "bytesSynced"],
-  "originKeys": ["deviceId", "platform"],
-  "pushRules": { "maxBatch": 100, "maxRecordBytes": 380000 }
-}
+{"comment":"The ClipKeep sync wire contract (schema 1), mirrored from the backend's lambda/shared.ts ClipRecord and the push handler's validation (lambda/push.ts). The Mac's SyncClipRecord (main.swift), the mobile ClipRecord (src/lib/types.ts) and the backend all speak exactly this shape. Change all three together, and this file with them. Dec 10, 2026: the optional `protected` key (the Protected-rooms encryption envelope) joins the shape additively — schema stays 1, exactly as `isSnippet` did. A protected record's content keys (text, linkTitle, image, ocrText, file) are absent; everything content-bearing is inside the envelope's ciphertext.","fileKeys":["name","size","bytesSynced"],"imageKeys":["file","sha256","width","height"],"kinds":["text","link","image","file","color"],"originKeys":["deviceId","platform"],"protectedBlobKeys":["sha256","ext","size","nonce"],"protectedKeys":["v","room","kdfSalt","iter","nonce","ct","blob"],"protectedRooms":["sensitive","private"],"protectedVector":{"comment":"The cross-client crypto test vector: every client (mobile noble, Mac CommonCrypto/CryptoKit) must reproduce this key and ciphertext exactly. iter is 1000 here for test speed; production envelopes use the vault's real iteration count, which travels in the envelope.","ctBase64":"MEjyPziWvBqRPdg2VIRHNwkG+S9+1Ta/8PtsgZXJ+z+SQA==","iter":1000,"kdfSaltBase64":"BwcHBwcHBwcHBwcHBwcHBw==","keyHex":"ad95c12f53f02b757889826b15237fd9abb0e8e6f7341b1259c9238df982873c","nonceBase64":"AwMDAwMDAwMDAwMD","passphrase":"correct horse battery staple","plaintextJson":"{\"text\":\"hunter2\"}"},"pushRules":{"maxBatch":100,"maxRecordBytes":380000},"recordKeys":["schema","id","kind","text","linkTitle","image","ocrText","file","sourceApp","sourceId","createdAt","updatedAt","pinned","isSnippet","board","origin","deleted","protected"],"storedExtraKeys":["rev","serverUpdatedAt"]}

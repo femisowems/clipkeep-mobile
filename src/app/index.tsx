@@ -19,12 +19,16 @@ import { useShareIntent } from 'expo-share-intent';
 import { ClipActions } from '@/components/clip-actions';
 import { ClipDetail, type ClipPatch } from '@/components/clip-detail';
 import { ClipTile } from '@/components/clip-tile';
+import { PrivateRoom } from '@/components/private-room';
+import { ProtectedBand } from '@/components/protected-band';
+import { SensitiveRoom } from '@/components/sensitive-room';
 import { BRAND_ACCENT } from '@/components/sign-in';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BoardCoverColors, CardActiveRing, CardColors, FontFamilies, Fonts, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { pullAll, pushPending } from '@/lib/api';
+import { setScreenCaptureBlocked } from '@/lib/biometrics';
 import {
   captureClipboard,
   captureSharedImage,
@@ -33,18 +37,23 @@ import {
 } from '@/lib/capture';
 import {
   addExtraBoard,
+  countPendingProtectedPush,
   countPendingPush,
   countPinned,
+  countRoomClips,
   enforceHistoryLimit,
+  enforceSensitiveExpiry,
+  getClipRoom,
   getHistoryLimit,
   getSyncEnabled,
   getWifiOnlySync,
   listBoards,
   listClips,
   listExtraBoards,
-  listSecretClipIds,
+  listRoomClips,
   mutateClip,
   type BoardCount,
+  type ClipRoom,
 } from '@/lib/db';
 import { relativeTime } from '@/lib/format';
 import { subscribeConnectionChanges } from '@/lib/network';
@@ -100,7 +109,21 @@ export default function GalleryScreen() {
   const [board, setBoard] = useState<string | null>(null);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [snippetsOnly, setSnippetsOnly] = useState(false);
-  const [view, setView] = useState<'grid' | 'boards'>('grid');
+  const [view, setView] = useState<'grid' | 'boards' | 'sensitive' | 'private'>('grid');
+  // Protected rooms (Dec 10, 2026): the band's counts and the
+  // rooms' clip lists. Room clips are loaded separately from
+  // the open library — listClips never returns them.
+  const [sensitiveClips, setSensitiveClips] = useState<LocalClip[]>([]);
+  const [privateClips, setPrivateClips] = useState<LocalClip[]>([]);
+  const [sensitiveCount, setSensitiveCount] = useState(0);
+  const [privateCount, setPrivateCount] = useState(0);
+  // The "Save privately" arm on the capture bar: one-shot —
+  // the next clipboard save is born into a Protected room.
+  const [privateNextSave, setPrivateNextSave] = useState(false);
+  // The room of the clip in the detail / actions surfaces
+  // (a store column, read on open).
+  const [selectedRoom, setSelectedRoom] = useState<ClipRoom | null>(null);
+  const [actionsRoom, setActionsRoom] = useState<ClipRoom | null>(null);
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [creatingBoard, setCreatingBoard] = useState(false);
@@ -113,11 +136,8 @@ export default function GalleryScreen() {
   const [selected, setSelected] = useState<LocalClip | null>(null);
   const [actionsClip, setActionsClip] = useState<LocalClip | null>(null);
   // Settings state the Gallery reflects: the Sync master
-  // toggle (the pill gains its "Sync off" state) and the set
-  // of secret clip ids (badged on their tiles — the flag is a
-  // store column, never a record field).
+  // toggle (the pill gains its "Sync off" state).
   const [syncOff, setSyncOff] = useState(false);
-  const [secretIds, setSecretIds] = useState<Set<string>>(new Set());
   // The clip that just landed (capture or share) — its tile
   // plays the Design C flash. Cleared by the tile when the
   // animation ends, with a timeout backstop below.
@@ -137,14 +157,34 @@ export default function GalleryScreen() {
   }, [freshId]);
 
   const reload = useCallback(async () => {
-    const [all, boardCounts, extras, pinned, pending, enabled, secrets] = await Promise.all([
+    // The Sensitive room's 24h purge runs on every reload —
+    // expiry is enforced on the device that notices first,
+    // and its tombstone rides the next push.
+    await enforceSensitiveExpiry();
+    const [
+      all,
+      boardCounts,
+      extras,
+      pinned,
+      pending,
+      pendingProtected,
+      enabled,
+      sensitive,
+      privates,
+      sensitiveTotal,
+      privateTotal,
+    ] = await Promise.all([
       listClips(),
       listBoards(),
       listExtraBoards(),
       countPinned(),
       countPendingPush(),
+      countPendingProtectedPush(),
       getSyncEnabled(),
-      listSecretClipIds(),
+      listRoomClips('sensitive'),
+      listRoomClips('private'),
+      countRoomClips('sensitive'),
+      countRoomClips('private'),
     ]);
     const known = new Set(boardCounts.map((b) => b.name));
     const merged = [
@@ -154,9 +194,41 @@ export default function GalleryScreen() {
     setClips(all);
     setBoards(merged);
     setPinnedCount(pinned);
-    setPendingCount(pending);
+    setPendingCount(pending + pendingProtected);
     setSyncOff(!enabled);
-    setSecretIds(secrets);
+    setSensitiveClips(sensitive);
+    setPrivateClips(privates);
+    setSensitiveCount(sensitiveTotal);
+    setPrivateCount(privateTotal);
+  }, []);
+
+  // Screenshot / screen-recording block while a room is open
+  // (best effort; the native module arrives with the next
+  // build, and the helper no-ops without it).
+  useEffect(() => {
+    const inRoom = view === 'sensitive' || view === 'private';
+    void setScreenCaptureBlocked(inRoom);
+    return () => {
+      void setScreenCaptureBlocked(false);
+    };
+  }, [view]);
+
+  /** Vault unlocked: reload so the room the user just entered
+   *  renders fresh state. (Sealed-row materialization joins
+   *  this hook with the encrypted-sync phase.) */
+  const handleUnlocked = useCallback(async () => {
+    await reload();
+  }, [reload]);
+
+  /** Open the detail / actions surfaces with the clip's room
+   *  resolved (the room is a store column, not a field). */
+  const openDetail = useCallback((clip: LocalClip) => {
+    setSelected(clip);
+    void getClipRoom(clip.id).then(setSelectedRoom);
+  }, []);
+  const openActions = useCallback((clip: LocalClip) => {
+    setActionsClip(clip);
+    void getClipRoom(clip.id).then(setActionsRoom);
   }, []);
 
   /** Push local changes, then pull + apply + reload, with no state
@@ -217,28 +289,39 @@ export default function GalleryScreen() {
     setCapturing(true);
     setNote(null);
     setError(null);
-    const result = await captureClipboard();
+    const protect = privateNextSave;
+    setPrivateNextSave(false);
+    const result = await captureClipboard({ protect });
     if (result.status === 'saved') {
-      // Mockup capture behaviour: the new clip lands at the top
-      // of the grid, highlighted — filters and search reset so
-      // it's actually there to be seen, flashing. (Inline rather
-      // than clearFilters(), which is declared further down.)
-      setBoard(null);
-      setPinnedOnly(false);
-      setSnippetsOnly(false);
-      setQuery('');
-      setView('grid');
-      await reload();
-      setFreshId(result.clip.id);
-      listRef.current?.scrollToOffset({ offset: 0, animated: true });
-      const ok = await doSync();
-      setNote(
-        result.secret
-          ? 'Saved on this phone only — it looks sensitive, so it never syncs.'
-          : ok
-            ? 'Saved and synced ✓'
-            : 'Saved on this phone — will sync when you reconnect.',
-      );
+      if (result.room) {
+        // A protected save doesn't land in the open grid — it
+        // lands in its room. Say where it went; don't flash a
+        // tile that isn't there.
+        await reload();
+        void doSync();
+        setNote(
+          result.room === 'sensitive'
+            ? 'Saved to your Sensitive room — protected by your vault.'
+            : 'Saved privately to your Vault.',
+        );
+      } else {
+        // Mockup capture behaviour: the new clip lands at the top
+        // of the grid, highlighted — filters and search reset so
+        // it's actually there to be seen, flashing. (Inline rather
+        // than clearFilters(), which is declared further down.)
+        setBoard(null);
+        setPinnedOnly(false);
+        setSnippetsOnly(false);
+        setQuery('');
+        setView('grid');
+        await reload();
+        setFreshId(result.clip.id);
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        const ok = await doSync();
+        setNote(
+          ok ? 'Saved and synced ✓' : 'Saved on this phone — will sync when you reconnect.',
+        );
+      }
     } else if (result.status === 'duplicate') {
       setNote("That's already your newest clip.");
     } else if (result.status === 'excluded') {
@@ -249,7 +332,7 @@ export default function GalleryScreen() {
       setNote(result.message);
     }
     setCapturing(false);
-  }, [reload, doSync]);
+  }, [reload, doSync, privateNextSave]);
 
   // The Quick Settings tile lands here as clipkeep://capture
   // (mapped in +native-intent): the tile tap opens the app and
@@ -349,15 +432,19 @@ export default function GalleryScreen() {
       if (sharedText) {
         const result = await captureSharedText(sharedText);
         if (result.status === 'saved') {
-          await landOnClip(result.clip.id);
-          const ok = await doSync();
-          setNote(
-            result.secret
-              ? 'Shared clip saved on this phone only — it looks sensitive, so it never syncs.'
-              : ok
-                ? 'Shared clip saved and synced ✓'
-                : 'Shared clip saved on this phone.',
-          );
+          if (result.room) {
+            // A detected secret in a share goes to its room,
+            // not the open grid — say where it landed.
+            await reload();
+            void doSync();
+            setNote('Shared clip saved to your Sensitive room.');
+          } else {
+            await landOnClip(result.clip.id);
+            const ok = await doSync();
+            setNote(
+              ok ? 'Shared clip saved and synced ✓' : 'Shared clip saved on this phone.',
+            );
+          }
         } else if (result.status === 'duplicate') {
           setNote('That shared clip is already your newest clip.');
         } else if (result.status === 'excluded') {
@@ -601,7 +688,7 @@ export default function GalleryScreen() {
           </ThemedView>
         </View>
 
-        {!searchFocused && !searching ? (
+        {!searchFocused && !searching && view !== 'sensitive' && view !== 'private' ? (
           <View style={styles.cards}>
             <SummaryCard
               color={CARD_ALL}
@@ -649,6 +736,14 @@ export default function GalleryScreen() {
           </View>
         ) : null}
 
+        {!searchFocused && !searching && view !== 'sensitive' && view !== 'private' ? (
+          <ProtectedBand
+            sensitiveCount={sensitiveCount}
+            privateCount={privateCount}
+            onOpen={(room) => setView(room)}
+          />
+        ) : null}
+
         {(board || pinnedOnly || snippetsOnly) && view === 'grid' ? (
           <View style={styles.boardBar}>
             <Pressable onPress={clearFilters} hitSlop={10}>
@@ -677,7 +772,24 @@ export default function GalleryScreen() {
           </ThemedText>
         ) : null}
 
-        {view === 'boards' ? (
+        {view === 'sensitive' ? (
+          <SensitiveRoom
+            clips={sensitiveClips}
+            onBack={() => setView('grid')}
+            onOpen={openDetail}
+            onMutate={mutateClipFor}
+            onUnlocked={handleUnlocked}
+          />
+        ) : view === 'private' ? (
+          <PrivateRoom
+            clips={privateClips}
+            tokens={tokens}
+            onBack={() => setView('grid')}
+            onOpen={openDetail}
+            onActions={openActions}
+            onUnlocked={handleUnlocked}
+          />
+        ) : view === 'boards' ? (
           <ScrollView contentContainerStyle={styles.boardsList}>
             <View style={styles.boardsHeader}>
               <Pressable onPress={() => setView('grid')} hitSlop={10}>
@@ -777,11 +889,10 @@ export default function GalleryScreen() {
               <ClipTile
                 clip={item}
                 tokens={tokens}
-                onPress={setSelected}
-                onActions={setActionsClip}
+                onPress={openDetail}
+                onActions={openActions}
                 fresh={item.id === freshId}
                 onFlashDone={handleFlashDone}
-                secret={secretIds.has(item.id)}
               />
             )}
             refreshControl={<RefreshControl refreshing={syncing} onRefresh={sync} />}
@@ -823,6 +934,31 @@ export default function GalleryScreen() {
             </ThemedText>
           ) : null}
           <Pressable
+            onPress={() => setPrivateNextSave((armed) => !armed)}
+            style={({ pressed }) => [
+              styles.privateArm,
+              {
+                borderColor: privateNextSave ? theme.primary : theme.border,
+                backgroundColor: privateNextSave ? theme.badgeBg : theme.surface,
+              },
+              pressed && styles.pressed,
+            ]}>
+            <SymbolView
+              name={
+                privateNextSave
+                  ? { ios: 'lock.fill', android: 'lock', web: 'lock' }
+                  : { ios: 'lock.open', android: 'lock_open', web: 'lock_open' }
+              }
+              size={13}
+              tintColor={privateNextSave ? theme.primary : theme.textSecondary}
+            />
+            <ThemedText
+              type="smallBold"
+              style={{ color: privateNextSave ? theme.primary : theme.textSecondary }}>
+              {privateNextSave ? 'Next save goes to a Protected room' : 'Save privately'}
+            </ThemedText>
+          </Pressable>
+          <Pressable
             onPress={capture}
             disabled={capturing}
             style={({ pressed }) => [
@@ -847,7 +983,7 @@ export default function GalleryScreen() {
         boards={boards}
         onMutate={mutateSelected}
         onClose={() => setSelected(null)}
-        secret={selected ? secretIds.has(selected.id) : false}
+        room={selectedRoom}
       />
 
       <ClipActions
@@ -856,6 +992,7 @@ export default function GalleryScreen() {
         onMutate={mutateClipFor}
         onClose={() => setActionsClip(null)}
         onFeedback={setNote}
+        room={actionsRoom}
       />
     </ThemedView>
   );
@@ -970,6 +1107,17 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   captureLabelText: { fontSize: 15.5, fontWeight: '800' },
+  privateArm: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    alignSelf: 'center',
+  },
   note: { textAlign: 'center' },
   pressed: { opacity: 0.75 },
   error: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
