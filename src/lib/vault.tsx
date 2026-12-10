@@ -118,10 +118,23 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Relock on backgrounding — both rooms, every device.
+  // Relock on backgrounding — both rooms, every device. On
+  // foregrounding, re-read the parameters: a pull may have
+  // adopted the vault's salt from synced envelopes while the
+  // app ran, flipping 'unconfigured' to 'locked' (never to
+  // unlocked — foregrounding is not an unlock).
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'background') lock();
+      if (next === 'background') {
+        lock();
+      } else if (next === 'active') {
+        void (async () => {
+          const params = await getVaultParams();
+          setStatus((current) =>
+            current === 'unconfigured' && params ? 'locked' : current,
+          );
+        })();
+      }
     });
     return () => subscription.remove();
   }, [lock]);

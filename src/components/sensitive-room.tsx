@@ -10,6 +10,7 @@ import { VaultGate } from '@/components/vault-gate';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { SENSITIVE_TTL_SECONDS } from '@/lib/db';
+import { verifyKeyAgainstStore } from '@/lib/protected-sync';
 import { useVault } from '@/lib/vault';
 import { isVideoClip, type LocalClip } from '@/lib/types';
 
@@ -70,7 +71,11 @@ export function SensitiveRoom({
     <View style={styles.wrap}>
       <RoomHeader title="Sensitive" onBack={onBack} />
       {vault.status !== 'unlocked' ? (
-        <VaultGate roomName="The Sensitive room" onUnlocked={onUnlocked} />
+        <VaultGate
+          roomName="The Sensitive room"
+          onUnlocked={onUnlocked}
+          verifyPassphrase={verifyKeyAgainstStore}
+        />
       ) : (
         <ScrollView contentContainerStyle={styles.list}>
           {note ? (
@@ -101,7 +106,8 @@ export function SensitiveRoom({
             ))
           )}
           <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
-            Sensitive clips live behind your vault gate — never in your open history.
+            Sensitive clips sync encrypted under your vault key — your other devices hold them
+            sealed until you unlock there.
           </ThemedText>
         </ScrollView>
       )}
