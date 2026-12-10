@@ -10,6 +10,7 @@ import { router, usePathname } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ManualAddSheet } from '@/components/manual-add-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -41,6 +42,12 @@ import { useCapture } from '@/lib/capture-context';
  * The words live in the hint above the bar and in the
  * accessibility label, not on the button.
  *
+ * Tapping the centre action opens the Manual Add bottom
+ * sheet (Variation B, Dec 10, 2026) — Save clipboard as
+ * the primary row, manual kinds in a grid under it. The
+ * swipe still arms/disarms exactly as before; opening the
+ * sheet while armed keeps the arm until an add lands.
+ *
  * Rendered as an overlay by AppTabs (the navigator's own
  * tab bar is hidden); screens pad their scroll content
  * clear of it. Capture state lives in CaptureProvider, so
@@ -51,6 +58,7 @@ export function IntegratedBar() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const { note, showSwipeHint, armed } = useCapture();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const onSettings = pathname.startsWith('/settings');
 
   return (
@@ -81,7 +89,7 @@ export function IntegratedBar() {
             if (onSettings) router.navigate('/');
           }}
         />
-        <SwipeSaveButton />
+        <SwipeSaveButton onTap={() => setSheetOpen(true)} />
         <BarTab
           label="Settings"
           icon={{ ios: 'gearshape', android: 'settings', web: 'settings' }}
@@ -91,6 +99,7 @@ export function IntegratedBar() {
           }}
         />
       </View>
+      <ManualAddSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} />
     </View>
   );
 }
@@ -138,9 +147,9 @@ function BarTab({
 
 const SWIPE_ARM_THRESHOLD = 48;
 
-function SwipeSaveButton() {
+function SwipeSaveButton({ onTap }: { onTap: () => void }) {
   const theme = useTheme();
-  const { armed, capturing, armPrivateSave, disarmPrivateSave, capture } = useCapture();
+  const { armed, capturing, armPrivateSave, disarmPrivateSave } = useCapture();
   const [translateX] = useState(() => new Animated.Value(0));
   const [willToggle, setWillToggle] = useState(false);
   // A drag must never double-fire as the tap that follows it.
@@ -219,7 +228,7 @@ function SwipeSaveButton() {
 
   const handlePress = () => {
     if (Date.now() < suppressTapUntil.current) return;
-    void capture();
+    onTap();
   };
 
   // Armed (or about to arm) wears vault mustard with a dark
@@ -255,11 +264,11 @@ function SwipeSaveButton() {
           onPress={handlePress}
           disabled={capturing}
           accessibilityRole="button"
-          accessibilityLabel={armed ? 'Save to Private' : 'Save current clipboard'}
+          accessibilityLabel={armed ? 'Add a clip privately' : 'Add a clip'}
           accessibilityHint={
             armed
-              ? 'Saves the current clipboard into your Private room. Swipe left on this button to cancel.'
-              : 'Swipe right on this button to arm a private save, or use the Save privately action.'
+              ? 'Opens the add sheet; the next add lands in your Private room. Swipe left on this button to cancel.'
+              : 'Opens the add sheet to save the clipboard or add a clip by hand. Swipe right on this button to arm a private save.'
           }
           accessibilityActions={
             armed

@@ -70,11 +70,24 @@ export type CaptureResult =
  *  even when marked private. */
 export interface CaptureOptions {
   protect?: boolean;
+  /** Manual adds from the armed bottom sheet (Manual Add
+   *  Variation B, Dec 10, 2026): every kind lands in the
+   *  Private room, text included — the sheet's banner
+   *  promises the Vault, so the clipboard path's
+   *  text-into-Sensitive routing does not apply here. A
+   *  detected secret still wins and goes to Sensitive (or
+   *  is refused under "Exclude passwords"). */
+  privateRoom?: boolean;
 }
 
-function roomForCapture(record: ClipRecord, protect: boolean, secret: boolean): ClipRoom | null {
+function roomForCapture(
+  record: ClipRecord,
+  options: CaptureOptions | undefined,
+  secret: boolean,
+): ClipRoom | null {
   if (secret) return 'sensitive';
-  if (!protect) return null;
+  if (options?.privateRoom) return 'private';
+  if (!options?.protect) return null;
   return record.kind === 'image' || record.kind === 'file' ? 'private' : 'sensitive';
 }
 
@@ -289,7 +302,13 @@ export async function saveRecord(
       secret = true;
     }
   }
-  const room = roomForCapture(record, options?.protect ?? false, secret);
+  const room = roomForCapture(record, options, secret);
+  // A snippet that lands in a Protected room stops being a
+  // snippet: the sealed wire form strips isSnippet
+  // (protected-sync), so keeping the flag locally would
+  // promise fill-in behaviour the synced record cannot
+  // carry. It saves as a plain protected clip instead.
+  if (room !== null && record.isSnippet) delete record.isSnippet;
   // Smart Boards (Dec 10, 2026): a clip born in the open
   // grid with no board takes the existing board its source
   // names — the assignment is the record's board field, so
@@ -351,6 +370,90 @@ export async function captureSharedText(
   }
 }
 
+/**
+ * Manual adds (Manual Add Variation B, Dec 10, 2026): the
+ * bottom sheet's composers save through the same funnel as
+ * every other capture — secret detection, Smart Boards,
+ * duplicate-skipping, history limit — with the kind the
+ * user picked, not the kind classification would guess. A
+ * Text add stays text even when it looks like a URL; a
+ * Snippet add classifies like shared text (a lone URL is a
+ * link snippet) and carries the snippet flag unless the
+ * save lands in a Protected room (see saveRecord).
+ */
+
+export async function captureManualText(
+  raw: string,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
+  const text = raw.trim();
+  if (!text) return { status: 'empty' };
+  return saveRecord({ ...(await baseRecord('text')), text }, options);
+}
+
+export async function captureManualSnippet(
+  raw: string,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
+  const record = await recordFromText(raw);
+  if (!record) return { status: 'empty' };
+  record.isSnippet = true;
+  return saveRecord(record, options);
+}
+
+/** A typed link, normalized: a bare domain gains https://,
+ *  anything that is not an http(s) URL with a real host is
+ *  refused (null) so the composer can say so inline. */
+export function normalizeManualLink(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (!url.hostname.includes('.') && url.hostname !== 'localhost') return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+export async function captureManualLink(
+  raw: string,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
+  const text = normalizeManualLink(raw);
+  if (!text) {
+    return { status: 'failed', message: "That doesn't look like a web link." };
+  }
+  return saveRecord({ ...(await baseRecord('link')), text }, options);
+}
+
+/** A typed colour, canonicalized to the colour clip's
+ *  stored form: #RGB expands to #RRGGBB, #RRGGBB and
+ *  #RRGGBBAA pass through uppercased, the leading # is
+ *  optional. Anything else is refused (null). */
+export function normalizeHexColor(raw: string): string | null {
+  const match = /^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.exec(raw.trim());
+  if (!match) return null;
+  const hex = match[1].toUpperCase();
+  if (hex.length === 3) {
+    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`;
+  }
+  return `#${hex}`;
+}
+
+export async function captureManualColor(
+  raw: string,
+  options?: CaptureOptions,
+): Promise<CaptureResult> {
+  const text = normalizeHexColor(raw);
+  if (!text || !isHexColor(text)) {
+    return { status: 'failed', message: "That isn't a hex colour ClipKeep can store." };
+  }
+  return saveRecord({ ...(await baseRecord('color')), text }, options);
+}
+
 // The extensions the push pass can presign (its content-type map) —
 // a shared image outside this set can't be uploaded, so it is
 // refused here rather than stored as a clip that never syncs.
@@ -372,6 +475,13 @@ export interface SharedImageFile {
   height?: number | null;
 }
 
+function imageExtFromName(fileName?: string | null): string | null {
+  const fromName = fileName?.split('.').pop()?.toLowerCase();
+  if (!fromName) return null;
+  const ext = fromName === 'jpeg' ? 'jpg' : fromName === 'heif' ? 'heic' : fromName;
+  return Object.values(IMAGE_EXT_BY_MIME).includes(ext) ? ext : null;
+}
+
 /** A share-sheet image file: read the bytes, store them
  *  content-addressed exactly like a clipboard image (same digest
  *  convention, so the same picture dedupes across both paths),
@@ -381,7 +491,9 @@ export async function captureSharedImage(
   options?: CaptureOptions,
 ): Promise<CaptureResult> {
   try {
-    const ext = IMAGE_EXT_BY_MIME[(shared.mimeType ?? '').toLowerCase()];
+    const ext =
+      IMAGE_EXT_BY_MIME[(shared.mimeType ?? '').toLowerCase()] ??
+      imageExtFromName(shared.fileName);
     if (!ext) {
       return { status: 'failed', message: "That shared file isn't an image ClipKeep can store." };
     }
@@ -512,7 +624,7 @@ export async function captureSharedVideo(
     // Vault. Its bytes stay phone-only this pass (video clips
     // are not sync records) — the room marks the intent and
     // the gate; only the bytes don't travel yet.
-    const room: ClipRoom | null = options?.protect ? 'private' : null;
+    const room: ClipRoom | null = options?.protect || options?.privateRoom ? 'private' : null;
     // Smart Boards: an open-grid video takes the board its
     // source names, same as any clip (a video record carries
     // no source identity and its name is display text, so in
@@ -628,7 +740,7 @@ export async function captureSharedDocument(
     // the open grid into the Vault, and its bytes stay
     // phone-only — the room marks the intent and the gate;
     // only the bytes don't travel yet.
-    const room: ClipRoom | null = options?.protect ? 'private' : null;
+    const room: ClipRoom | null = options?.protect || options?.privateRoom ? 'private' : null;
     // Smart Boards: an open-grid document takes the board
     // its source names, same rule as video (no source
     // identity arrives with a share, so in practice the
