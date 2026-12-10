@@ -30,6 +30,10 @@ export interface SecretMatch {
   kind: SecretKind;
 }
 
+/** A URL with an embedded password: scheme://user:pass@host.
+ *  The one URL shape that IS a credential. */
+const CREDENTIAL_URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{2,}@/i;
+
 const CREDENTIAL_PATTERNS: RegExp[] = [
   // Private key blocks.
   /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
@@ -45,7 +49,7 @@ const CREDENTIAL_PATTERNS: RegExp[] = [
   // Bearer credentials.
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/,
   // URLs with an embedded password: scheme://user:pass@host.
-  /^[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{2,}@/i,
+  CREDENTIAL_URL_PATTERN,
 ];
 
 /** Luhn check for card numbers: the digit string (spaces and
@@ -88,6 +92,16 @@ function looksLikeGeneratedToken(text: string): boolean {
 export function detectSecret(raw: string): SecretMatch | null {
   const text = raw.trim();
   if (!text) return null;
+  // A lone URL is a link, not a token. Shared links carry
+  // mixed-case tracking tails (Instagram's ?igsh=…, YouTube's
+  // ?si=…, X's ?t=…) that trip the generated-token heuristic
+  // below — before this exemption, nearly every link shared
+  // into the app was marked sensitive, kept on the phone only
+  // and never synced. A URL's only credential shape is an
+  // embedded password, checked here.
+  if (/^https?:\/\/\S+$/i.test(text)) {
+    return CREDENTIAL_URL_PATTERN.test(text) ? { kind: 'credential' } : null;
+  }
   for (const pattern of CREDENTIAL_PATTERNS) {
     if (pattern.test(text)) return { kind: 'credential' };
   }
