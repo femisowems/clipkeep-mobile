@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
   FlatList,
   Image,
-  PanResponder,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -1049,82 +1047,13 @@ function SwipeSaveButton({
   onSave: () => void;
 }) {
   const theme = useTheme();
-  const [translateX] = useState(() => new Animated.Value(0));
-  const [willToggle, setWillToggle] = useState(false);
-  const willToggleRef = useRef(false);
-  // A drag must never double-fire as the tap that follows it.
-  const suppressTapUntil = useRef(0);
-  const latest = useRef({ armed, capturing, onArm, onDisarm });
-  useEffect(() => {
-    latest.current = { armed, capturing, onArm, onDisarm };
-  }, [armed, capturing, onArm, onDisarm]);
-
-  const [panResponder] = useState(() =>
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_event, gesture) =>
-        !latest.current.capturing &&
-        Math.abs(gesture.dx) > 12 &&
-        Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
-      onPanResponderGrant: () => {
-        translateX.stopAnimation();
-      },
-      onPanResponderMove: (_event, gesture) => {
-        // Progress toward toggling: right when idle (arm),
-        // left when armed (disarm). Past the threshold the
-        // button resists, so the arm point is felt in the
-        // drag as well as seen in the label.
-        const direction = latest.current.armed ? -1 : 1;
-        const progress = gesture.dx * direction;
-        const capped =
-          progress > SWIPE_ARM_THRESHOLD
-            ? SWIPE_ARM_THRESHOLD + Math.min(28, (progress - SWIPE_ARM_THRESHOLD) * 0.25)
-            : Math.max(progress, -24);
-        translateX.setValue(capped * direction);
-        const will = progress >= SWIPE_ARM_THRESHOLD;
-        if (will !== willToggleRef.current) {
-          willToggleRef.current = will;
-          setWillToggle(will);
-        }
-      },
-      onPanResponderRelease: (_event, gesture) => {
-        const current = latest.current;
-        if (Math.abs(gesture.dx) > 12) {
-          suppressTapUntil.current = Date.now() + 350;
-        }
-        const progress = gesture.dx * (current.armed ? -1 : 1);
-        if (progress >= SWIPE_ARM_THRESHOLD) {
-          if (current.armed) current.onDisarm();
-          else current.onArm();
-        }
-        willToggleRef.current = false;
-        setWillToggle(false);
-        Animated.spring(translateX, {
-          toValue: 0,
-          useNativeDriver: true,
-          bounciness: 6,
-          speed: 18,
-        }).start();
-      },
-      onPanResponderTerminate: () => {
-        willToggleRef.current = false;
-        setWillToggle(false);
-        Animated.spring(translateX, {
-          toValue: 0,
-          useNativeDriver: true,
-          bounciness: 6,
-          speed: 18,
-        }).start();
-      },
-    }),
-  );
-
+  const willToggle = false;
   const handlePress = () => {
-    if (Date.now() < suppressTapUntil.current) return;
     onSave();
   };
 
   return (
-    <View style={styles.swipeWrap} {...panResponder.panHandlers}>
+    <View style={styles.swipeWrap}>
       <View
         style={[
           styles.swipeTrack,
@@ -1140,7 +1069,7 @@ function SwipeSaveButton({
           {armed ? 'Cancel' : 'Private'}
         </ThemedText>
       </View>
-      <Animated.View style={{ transform: [{ translateX }] }}>
+      <View>
         <Pressable
           onPress={handlePress}
           disabled={capturing}
@@ -1226,7 +1155,7 @@ function SwipeSaveButton({
             />
           </Pressable>
         ) : null}
-      </Animated.View>
+      </View>
     </View>
   );
 }
