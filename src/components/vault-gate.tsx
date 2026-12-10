@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  View,
 } from 'react-native';
 
 import { isValidPin, PassphraseInput, PIN_MIN_LENGTH } from '@/components/passphrase-input';
@@ -54,11 +55,14 @@ export function VaultGate({
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Vaults created before the PIN switch (Dec 10, 2026) open
-  // with their old text passphrase until it is changed to a
-  // PIN in Settings — the unlock field can switch back to
-  // free text so nobody is locked out.
-  const [legacyEntry, setLegacyEntry] = useState(false);
+  // The locked page leads with biometrics; the PIN field is
+  // hidden until tapped for (Dec 10, 2026, at Femi's
+  // request) — it mounts fresh on reveal and unmounts on
+  // lock/close, so a typed PIN has nowhere to linger. It
+  // reveals itself when biometrics fails or is cancelled,
+  // and shows by default when biometrics isn't available
+  // at all (then it's the only way in).
+  const [pinRevealed, setPinRevealed] = useState(false);
 
   // A typed passphrase never survives backgrounding: the gate
   // can stay mounted inside the drawer across an app switch,
@@ -69,6 +73,7 @@ export function VaultGate({
         setPassphrase('');
         setConfirm('');
         setError(null);
+        setPinRevealed(false);
       }
     });
     return () => subscription.remove();
@@ -84,35 +89,15 @@ export function VaultGate({
     const ok = await vault.unlockWithBiometrics();
     setBusy(false);
     if (ok) {
-      setPassphrase('');
       await finish();
     } else {
-      setPassphrase('');
+      // Biometrics failed or was cancelled: reveal the PIN
+      // entry so the fallback is right there.
+      setPinRevealed(true);
       setError(
         vault.biometricsReady
           ? 'Biometric unlock didn’t go through — use your vault PIN.'
           : 'Biometrics aren’t available here yet — use your vault PIN.',
-      );
-    }
-  };
-
-  const tryPassphrase = async () => {
-    if (!passphrase) return;
-    setBusy(true);
-    setError(null);
-    const ok = await vault.unlockWithPassphrase(passphrase, verifyPassphrase);
-    setBusy(false);
-    if (ok) {
-      setPassphrase('');
-      await finish();
-    } else {
-      // A failed attempt never leaves the typed PIN sitting
-      // in the locked field.
-      setPassphrase('');
-      setError(
-        legacyEntry
-          ? 'That passphrase doesn’t open this vault.'
-          : 'That PIN doesn’t open this vault.',
       );
     }
   };
@@ -239,11 +224,86 @@ export function VaultGate({
           </ThemedText>
         </Pressable>
       ) : null}
+      {error ? (
+        <ThemedText type="small" style={{ color: theme.danger }}>
+          {error}
+        </ThemedText>
+      ) : null}
+      {pinRevealed || !vault.biometricsReady ? (
+        <PinUnlockEntry onUnlocked={finish} verifyPassphrase={verifyPassphrase} />
+      ) : (
+        <Pressable onPress={() => setPinRevealed(true)} hitSlop={8}>
+          <ThemedText type="linkPrimary">Unlock with PIN instead</ThemedText>
+        </Pressable>
+      )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+/**
+ * The PIN entry, mounted only while revealed on the locked
+ * page. It owns the typed value, so hiding it — lock, drawer
+ * close, backgrounding, room switch — unmounts the field
+ * and the value with it; revealing it always starts empty
+ * and masked. The legacy text-passphrase path lives in
+ * here, not on the locked page: vaults created before the
+ * PIN switch open with their old passphrase until it is
+ * changed to a PIN in Settings, so nobody is locked out.
+ */
+function PinUnlockEntry({
+  onUnlocked,
+  verifyPassphrase,
+}: {
+  onUnlocked: () => Promise<void>;
+  verifyPassphrase?: (key: Uint8Array) => Promise<boolean>;
+}) {
+  const theme = useTheme();
+  const vault = useVault();
+  const [passphrase, setPassphrase] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [legacyEntry, setLegacyEntry] = useState(false);
+
+  // A typed PIN never survives backgrounding.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        setPassphrase('');
+        setError(null);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const tryPassphrase = async () => {
+    if (!passphrase) return;
+    setBusy(true);
+    setError(null);
+    const ok = await vault.unlockWithPassphrase(passphrase, verifyPassphrase);
+    setBusy(false);
+    // Success or failure, the typed PIN never sits in the
+    // field afterwards.
+    setPassphrase('');
+    if (ok) {
+      await onUnlocked();
+    } else {
+      setError(
+        legacyEntry
+          ? 'That passphrase doesn’t open this vault.'
+          : 'That PIN doesn’t open this vault.',
+      );
+    }
+  };
+
+  return (
+    <View style={styles.entryWrap}>
       <PassphraseInput
         value={passphrase}
         onChangeText={setPassphrase}
         placeholder={legacyEntry ? 'Vault passphrase' : 'Vault PIN'}
         pin={!legacyEntry}
+        autoFocus
         style={styles.input}
         inputStyle={styles.inputText}
         returnKeyType="done"
@@ -254,24 +314,23 @@ export function VaultGate({
           {error}
         </ThemedText>
       ) : null}
-        <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
-          <ThemedText type="linkPrimary">
-            {legacyEntry ? 'Unlock with passphrase' : 'Unlock with PIN'}
-          </ThemedText>
-        </Pressable>
-        <Pressable
-          onPress={() => {
-            setLegacyEntry((legacy) => !legacy);
-            setPassphrase('');
-            setError(null);
-          }}
-          hitSlop={8}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {legacyEntry ? 'Use a PIN instead' : 'Older text passphrase? Enter it instead'}
-          </ThemedText>
-        </Pressable>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <Pressable onPress={tryPassphrase} disabled={busy || !passphrase} hitSlop={8}>
+        <ThemedText type="linkPrimary">
+          {legacyEntry ? 'Unlock with passphrase' : 'Unlock with PIN'}
+        </ThemedText>
+      </Pressable>
+      <Pressable
+        onPress={() => {
+          setLegacyEntry((legacy) => !legacy);
+          setPassphrase('');
+          setError(null);
+        }}
+        hitSlop={8}>
+        <ThemedText type="small" themeColor="textSecondary">
+          {legacyEntry ? 'Use a PIN instead' : 'Older text passphrase? Enter it instead'}
+        </ThemedText>
+      </Pressable>
+    </View>
   );
 }
 
@@ -293,6 +352,11 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 17, fontWeight: '800' },
   body: { textAlign: 'center', lineHeight: 19 },
+  entryWrap: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    gap: Spacing.three,
+  },
   input: {
     alignSelf: 'stretch',
     borderRadius: 12,
