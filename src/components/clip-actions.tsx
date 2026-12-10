@@ -11,7 +11,8 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { getSnippetName, type BoardCount } from '@/lib/db';
 import { askedPlaceholders, autoValues, resolveSnippet } from '@/lib/snippets';
-import { isVideoClip, type LocalClip } from '@/lib/types';
+import { openDocument } from '@/lib/document';
+import { isDocumentClip, isLocalOnlyClip, type LocalClip } from '@/lib/types';
 
 /**
  * The Clip actions sheet (Design C): opened from a tile's ⋯
@@ -85,18 +86,18 @@ export function ClipActions({
   if (!clip) return null;
 
   const copyText =
-    isVideoClip(clip) || clip.kind === 'file'
+    isLocalOnlyClip(clip) || clip.kind === 'file'
       ? null
       : clip.kind === 'image'
         ? (clip.ocrText ?? null)
         : (clip.text ?? null);
   const isSnippetClip =
-    !isVideoClip(clip) &&
+    !isLocalOnlyClip(clip) &&
     clip.isSnippet === true &&
     (clip.kind === 'text' || clip.kind === 'link') &&
     !!clip.text;
   const snippetAsked =
-    isSnippetClip && !isVideoClip(clip)
+    isSnippetClip && !isLocalOnlyClip(clip)
       ? askedPlaceholders(clip.text!, snippetName || undefined)
       : [];
 
@@ -106,7 +107,7 @@ export function ClipActions({
   };
 
   const copy = async () => {
-    if (isVideoClip(clip)) return;
+    if (isLocalOnlyClip(clip)) return;
     if (isSnippetClip) {
       if (snippetAsked.length > 0) {
         setFillOpen(true);
@@ -151,7 +152,9 @@ export function ClipActions({
             ? (clip.file?.name ?? '')
             : clip.kind === 'video'
               ? `Video — ${clip.video.name}`
-              : (clip.text ?? '');
+              : clip.kind === 'document'
+                ? clip.document.name
+                : (clip.text ?? '');
 
   const createBoard = async () => {
     const name = newBoardName.trim();
@@ -187,6 +190,22 @@ export function ClipActions({
                     }
                     tint={theme.primary}
                     onPress={copy}
+                  />
+                ) : null}
+                {isDocumentClip(clip) ? (
+                  <ActionRow
+                    icon={{
+                      ios: 'arrow.up.forward.app',
+                      android: 'open_in_new',
+                      web: 'open_in_new',
+                    }}
+                    label="Open"
+                    tint={theme.primary}
+                    onPress={async () => {
+                      const result = await openDocument(clip);
+                      if (result.status !== 'opened') onFeedback?.(result.message);
+                      onClose();
+                    }}
                   />
                 ) : null}
                 <ActionRow
@@ -230,7 +249,7 @@ export function ClipActions({
                   />
                 ) : (
                   <>
-                    {(clip.kind === 'image' || clip.kind === 'file' || clip.kind === 'video') ? (
+                    {(clip.kind === 'image' || clip.kind === 'file' || clip.kind === 'video' || clip.kind === 'document') ? (
                       <ActionRow
                         icon={{ ios: 'eye.slash', android: 'visibility_off', web: 'visibility_off' }}
                         label="Move to Private"
@@ -341,7 +360,7 @@ export function ClipActions({
           </Pressable>
         </Pressable>
       </Modal>
-      <SnippetFill clip={fillOpen && !isVideoClip(clip) ? clip : null} onClose={() => { setFillOpen(false); onClose(); }} />
+      <SnippetFill clip={fillOpen && !isLocalOnlyClip(clip) ? clip : null} onClose={() => { setFillOpen(false); onClose(); }} />
     </>
   );
 }

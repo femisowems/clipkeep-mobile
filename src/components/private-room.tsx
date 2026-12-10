@@ -78,8 +78,9 @@ export function PrivateRoom({
           ListFooterComponent={
             clips.length > 0 ? (
               <ThemedText type="small" themeColor="textSecondary" style={styles.footer}>
-                Private clips sync encrypted under your vault key. Video bytes stay on this
-                phone for now — the clip and its privacy travel, the video itself doesn’t yet.
+                Private clips sync encrypted under your vault key. Video and document bytes
+                stay on this phone for now — the clip and its privacy travel, the file itself
+                doesn’t yet.
               </ThemedText>
             ) : undefined
           }

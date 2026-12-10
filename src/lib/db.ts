@@ -1,7 +1,8 @@
 import { randomUUID } from 'expo-crypto';
 import * as SQLite from 'expo-sqlite';
 
-import { isVideoClip, type LocalClip, type StoredClip } from './types';
+import { deleteLocalDocumentFile } from './document';
+import { isDocumentClip, isLocalOnlyClip, isVideoClip, type LocalClip, type StoredClip } from './types';
 import { deleteLocalVideoFile } from './video';
 
 /**
@@ -285,12 +286,13 @@ export async function wipeLocalStore(): Promise<void> {
   // the whole library, so the files go with their rows, or
   // they would sit orphaned in the videos directory forever.
   try {
-    const videoRows = await database.getAllAsync<PayloadRow>(
-      "SELECT payload FROM clips WHERE kind = 'video'",
+    const localRows = await database.getAllAsync<PayloadRow>(
+      "SELECT payload FROM clips WHERE kind IN ('video', 'document')",
     );
-    for (const row of videoRows) {
+    for (const row of localRows) {
       const clip = JSON.parse(row.payload) as LocalClip;
       if (isVideoClip(clip)) deleteLocalVideoFile(clip.video.file);
+      if (isDocumentClip(clip)) deleteLocalDocumentFile(clip.document.file);
     }
   } catch {
     // Fail-soft: the wipe itself must still happen.
@@ -322,7 +324,9 @@ export async function wipeLocalStore(): Promise<void> {
  *  push queries exclude kind = 'video' outright — it is
  *  phone-only by kind, not by flag, and never enters the sync
  *  stream; a video can still be marked Private (room column),
- *  which moves it out of the open grid into the Vault. */
+ *  which moves it out of the open grid into the Vault. A
+ *  document clip (kind = 'document') is phone-only the same
+ *  way, for the same reason. */
 export async function insertLocalClip(
   clip: LocalClip,
   options?: { secret?: boolean; room?: ClipRoom | null },
@@ -360,9 +364,9 @@ export async function listSecretClipIds(): Promise<Set<string>> {
 /** Clips with changes the server has not accepted yet, oldest first
  *  (push order). Tombstones are included once the server knows the
  *  clip (rev > 0) — a delete of a never-pushed clip is dropped
- *  locally by mutateClip instead. Video rows are excluded by
- *  kind: a video is phone-only and must never enter the sync
- *  stream, whatever its dirty flag says. Protected-room rows
+ *  locally by mutateClip instead. Video and document rows
+ *  are excluded by kind: they are phone-only and must never
+ *  enter the sync stream, whatever their dirty flag says. Protected-room rows
  *  are excluded here too — NOT because they never sync (they
  *  sync fully, Femi's Dec 10 decision), but because they only
  *  ever travel ENCRYPTED: the encrypted push path lives in
@@ -371,7 +375,7 @@ export async function listSecretClipIds(): Promise<Set<string>> {
 export async function listPendingPush(): Promise<StoredClip[]> {
   const database = await db();
   const rows = await database.getAllAsync<PayloadRow>(
-    "SELECT payload FROM clips WHERE dirty = 1 AND secret = 0 AND room IS NULL AND kind != 'video' AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
+    "SELECT payload FROM clips WHERE dirty = 1 AND secret = 0 AND room IS NULL AND kind NOT IN ('video', 'document') AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
   );
   return rows.map((row) => JSON.parse(row.payload) as StoredClip);
 }
@@ -379,7 +383,7 @@ export async function listPendingPush(): Promise<StoredClip[]> {
 export async function countPendingPush(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND secret = 0 AND room IS NULL AND kind != 'video' AND (deleted = 0 OR rev > 0)",
+    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND secret = 0 AND room IS NULL AND kind NOT IN ('video', 'document') AND (deleted = 0 OR rev > 0)",
   );
   return row?.n ?? 0;
 }
@@ -394,7 +398,7 @@ export async function countPendingPush(): Promise<number> {
 export async function listPendingProtectedPush(): Promise<{ clip: StoredClip; room: ClipRoom }[]> {
   const database = await db();
   const rows = await database.getAllAsync<{ payload: string; room: string }>(
-    "SELECT payload, room FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind != 'video' AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
+    "SELECT payload, room FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind NOT IN ('video', 'document') AND (deleted = 0 OR rev > 0) ORDER BY createdAt ASC",
   );
   return rows.map((row) => ({
     clip: JSON.parse(row.payload) as StoredClip,
@@ -405,7 +409,7 @@ export async function listPendingProtectedPush(): Promise<{ clip: StoredClip; ro
 export async function countPendingProtectedPush(): Promise<number> {
   const database = await db();
   const row = await database.getFirstAsync<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind != 'video' AND (deleted = 0 OR rev > 0)",
+    "SELECT COUNT(*) AS n FROM clips WHERE dirty = 1 AND room IS NOT NULL AND kind NOT IN ('video', 'document') AND (deleted = 0 OR rev > 0)",
   );
   return row?.n ?? 0;
 }
@@ -526,11 +530,11 @@ export async function mutateClip(
   // patch either: writing plaintext into it would defeat the
   // envelope. Sealed rows accept only flag/board/room/deleted
   // patches until the vault materializes them.
-  const sealed = !isVideoClip(clip) && clip.protected !== undefined;
-  if (patch.text !== undefined && !isVideoClip(clip) && !sealed) clip.text = patch.text;
+  const sealed = !isLocalOnlyClip(clip) && clip.protected !== undefined;
+  if (patch.text !== undefined && !isLocalOnlyClip(clip) && !sealed) clip.text = patch.text;
   // Snippets: unmarking deletes the key outright — "absent" is
   // the one canonical spelling of "not a snippet" on the wire.
-  if (patch.isSnippet !== undefined && !isVideoClip(clip) && !sealed) {
+  if (patch.isSnippet !== undefined && !isLocalOnlyClip(clip) && !sealed) {
     if (patch.isSnippet) clip.isSnippet = true;
     else delete clip.isSnippet;
   }
@@ -543,6 +547,12 @@ export async function mutateClip(
     // below — a video is always rev 0, there is no server
     // copy to tombstone for.
     deleteLocalVideoFile(clip.video.file);
+  }
+  if (clip.deleted && isDocumentClip(clip)) {
+    // Same rule for a document: deleting the clip deletes
+    // its bytes, whichever delete path got here, and the
+    // row drops below — always rev 0, nothing to tombstone.
+    deleteLocalDocumentFile(clip.document.file);
   }
   if (clip.deleted && clip.rev === 0) {
     await database.runAsync('DELETE FROM clips WHERE id = ?', id);

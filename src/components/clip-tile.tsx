@@ -9,8 +9,9 @@ import { Fonts, KindColors, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { imageExt, presignDownload, type TokenProvider } from '@/lib/api';
 import { localImageFile } from '@/lib/capture';
-import { domainOf, formatDuration, isCodeLikeText, isHexColor, relativeTime } from '@/lib/format';
-import { type LocalClip, type VideoClip } from '@/lib/types';
+import { documentTypeLabel } from '@/lib/document';
+import { domainOf, formatBytes, formatDuration, isCodeLikeText, isHexColor, relativeTime } from '@/lib/format';
+import { type DocumentClip, type LocalClip, type VideoClip } from '@/lib/types';
 import { cachedVideoPoster, requestVideoPoster } from '@/lib/video';
 
 /**
@@ -31,6 +32,7 @@ export const KIND_LABELS: Record<LocalClip['kind'], string> = {
   color: 'Colour',
   file: 'File',
   video: 'Video',
+  document: 'Document',
 };
 
 // Presigned URLs live 15 minutes; cache per content hash with the
@@ -128,6 +130,8 @@ function sourceLabel(clip: LocalClip): string {
       return clip.sourceApp ?? 'Colour';
     case 'video':
       return clip.sourceApp ?? 'Video';
+    case 'document':
+      return clip.sourceApp ?? documentTypeLabel(clip);
     default:
       return clip.sourceApp ?? 'Text';
   }
@@ -242,6 +246,8 @@ export function ClipTile({
           </View>
         ) : clip.kind === 'video' ? (
           <VideoTileBody clip={clip} when={when} />
+        ) : clip.kind === 'document' ? (
+          <DocumentTileBody clip={clip} />
         ) : swatch ? (
           <>
             <View style={[styles.swatch, { backgroundColor: swatch }]} />
@@ -370,6 +376,30 @@ function VideoTileBody({ clip, when }: { clip: VideoClip; when: string }) {
   );
 }
 
+/** A document tile's body: a kind-coloured frame with the
+ *  document glyph, its shared name, and a type · size line
+ *  (PDF · 1.2 MB) — documents have no poster to generate,
+ *  so the frame carries identity, like the video fallback. */
+function DocumentTileBody({ clip }: { clip: DocumentClip }) {
+  return (
+    <View style={styles.imageFrame}>
+      <View style={[styles.videoFallback, { backgroundColor: KindColors.document }]}>
+        <SymbolView
+          name={{ ios: 'doc.fill', android: 'description', web: 'description' }}
+          size={24}
+          tintColor="#FFFFFF"
+        />
+        <ThemedText numberOfLines={1} style={styles.videoName}>
+          {clip.document.name}
+        </ThemedText>
+        <ThemedText numberOfLines={1} style={styles.documentMeta}>
+          {documentTypeLabel(clip)} · {formatBytes(clip.document.size)}
+        </ThemedText>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   pressable: { flex: 1 },
   tile: {
@@ -444,6 +474,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   videoName: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  documentMeta: { color: 'rgba(255, 255, 255, 0.85)', fontSize: 10, fontWeight: '700' },
   videoPlayBadge: {
     position: 'absolute',
     left: '50%',
