@@ -303,10 +303,9 @@ export default function GalleryScreen() {
   }, [hasShareIntent]);
   // Native-side rejects (an unresolvable file URI, an action
   // the plugin doesn't handle) surface as the hook's error —
-  // show them instead of letting the share die quietly.
-  useEffect(() => {
-    if (shareError) setNote(`Couldn't read that share. ${shareError}`);
-  }, [shareError]);
+  // it is rendered as the capture-bar note whenever no fresher
+  // note is set (see displayNote below), so a dead share is
+  // never silent.
   useEffect(() => {
     if (!hasShareIntent) return;
     // Prefer the raw text: on Android the plugin extracts
@@ -470,6 +469,12 @@ export default function GalleryScreen() {
   }, [clips, board, pinnedOnly, snippetsOnly, query]);
 
   const searching = query.trim().length > 0;
+
+  // What the capture bar shows: the latest action note, or —
+  // while none is set — a share the native side rejected (the
+  // share hook's error), so a dead share is never silent.
+  const displayNote =
+    note ?? (shareError ? `Couldn't read that share. ${shareError}` : null);
 
   return (
     <ThemedView style={styles.container}>
@@ -800,9 +805,9 @@ export default function GalleryScreen() {
         )}
 
         <View style={styles.captureBar}>
-          {note ? (
+          {displayNote ? (
             <ThemedText type="small" themeColor="textSecondary" style={styles.note}>
-              {note}
+              {displayNote}
             </ThemedText>
           ) : null}
           <Pressable
