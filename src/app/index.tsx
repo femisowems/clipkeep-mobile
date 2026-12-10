@@ -519,7 +519,10 @@ export default function GalleryScreen() {
   useEffect(() => {
     if (searchParams.protected !== '1') return;
     router.setParams({ protected: '' });
-    openProtected();
+    // Deferred a tick: navigation settles on the Gallery
+    // first, then the drawer springs over it.
+    const timer = setTimeout(() => openProtected(), 0);
+    return () => clearTimeout(timer);
   }, [searchParams.protected, openProtected]);
 
   // Wi-Fi-only resume: when the connection becomes Wi-Fi and
