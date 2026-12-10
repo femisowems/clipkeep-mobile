@@ -60,9 +60,9 @@ export function PrivateRoom({
             <View style={styles.empty}>
               <ThemedText type="subtitle">The vault is empty</ThemedText>
               <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
-                Mark any image, video, or file clip “Move to Private” from its ⋯ menu — or arm
-                “Save privately” on the capture bar — and it will live here, behind the gate,
-                instead of your open history.
+                Mark any image, video, or file clip “Move to Private” from its ⋯ menu — or swipe
+                the Save button right on the capture bar to arm a private save — and it will live
+                here, behind the gate, instead of your open history.
               </ThemedText>
             </View>
           }
