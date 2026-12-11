@@ -141,6 +141,22 @@ export default function GalleryScreen() {
   // Gallery that parallaxes back underneath. `progress`
   // drives both surfaces from the one gesture.
   const [protectedOpen, setProtectedOpen] = useState(false);
+  // The unlock ask belongs to the Protected page only
+  // (Dec 11, 2026, at Femi's request): the Gallery tab
+  // stays mounted behind Settings, so an open drawer alone
+  // is not "on the Protected page" — a relock or
+  // background/foreground cycle while in Settings must
+  // re-lock silently, not pop the fingerprint prompt over
+  // Settings. Gate presentation therefore also requires
+  // Gallery focus; returning to the still-open drawer is
+  // a fresh presentation and asks there.
+  const [galleryFocused, setGalleryFocused] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setGalleryFocused(true);
+      return () => setGalleryFocused(false);
+    }, []),
+  );
   const [protectedRoom, setProtectedRoom] = useState<ClipRoom>('sensitive');
   const [protectedDrawerMounted, setProtectedDrawerMounted] = useState(false);
   // Bumped on every drawer open, close, and mount, and used
@@ -1408,7 +1424,7 @@ export default function GalleryScreen() {
             onMutate={mutateClipFor}
             onUnlocked={handleUnlocked}
             showHeader={false}
-            gatePresented={protectedOpen}
+            gatePresented={protectedOpen && galleryFocused}
           />
         ) : (
           <PrivateRoom
@@ -1420,7 +1436,7 @@ export default function GalleryScreen() {
             onActions={openActions}
             onUnlocked={handleUnlocked}
             showHeader={false}
-            gatePresented={protectedOpen}
+            gatePresented={protectedOpen && galleryFocused}
           />
         )}
       </ProtectedDrawer>
