@@ -44,10 +44,13 @@ export function VaultGate({
   presented = true,
 }: {
   roomName: string;
-  /** Whether the gate is actually presented (drawer
-   *  committed open), as opposed to mounted behind a
-   *  partial edge-tab pull. The fingerprint auto-prompt
-   *  and the default PIN entry wait for presentation. */
+  /** Whether the gate is actually presented — drawer
+   *  committed open AND the Gallery (the Protected page)
+   *  focused — as opposed to mounted behind a partial
+   *  edge-tab pull or behind the Settings tab. The
+   *  fingerprint auto-prompt and the default PIN entry
+   *  wait for presentation: the unlock is only ever
+   *  asked for on the Protected page itself. */
   presented?: boolean;
   onUnlocked?: () => Promise<void>;
   /** Passphrase verification for a vault that arrived by sync
@@ -120,7 +123,8 @@ export function VaultGate({
   // Fingerprint is the default unlock (Dec 10, 2026, at
   // Femi's request; Settings → Privacy → Default unlock):
   // when the locked gate is presented — drawer committed
-  // open, or a relock while it is open — the biometric
+  // open on the focused Gallery, or a relock while it is
+  // open there — the biometric
   // prompt fires on its own, once per presentation. A
   // cancel/failure does not loop: tryBiometrics reveals
   // the PIN entry and the manual button stays. The ref
@@ -154,6 +158,15 @@ export function VaultGate({
     vault.status === 'locked' &&
     vault.defaultUnlock === 'fingerprint' &&
     vault.biometricsReady;
+  // Latest wanted-state, read at timer fire time: the
+  // effect cleanup normally clears the timer when
+  // presentation ends, but a tab switch or backgrounding
+  // inside the 350 ms settle window must never let the
+  // prompt land off the Protected page.
+  const autoPromptWantedRef = useRef(autoPromptWanted);
+  useEffect(() => {
+    autoPromptWantedRef.current = autoPromptWanted;
+  }, [autoPromptWanted]);
   useEffect(() => {
     if (!autoPromptWanted) {
       autoPromptedRef.current = false;
@@ -164,6 +177,12 @@ export function VaultGate({
     // Let the drawer spring settle before the system
     // prompt lands on top of it.
     const timer = setTimeout(() => {
+      if (!autoPromptWantedRef.current) {
+        // Presentation ended during the settle window:
+        // stay silent and let the next presentation ask.
+        autoPromptedRef.current = false;
+        return;
+      }
       void tryBiometricsRef.current();
     }, 350);
     return () => clearTimeout(timer);
