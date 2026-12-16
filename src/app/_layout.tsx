@@ -18,6 +18,7 @@ import { useColorScheme } from 'react-native';
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
 import { SignInScreen } from '@/components/sign-in';
+import { LinkProvider } from '@/components/link-provider';
 import { CaptureProvider } from '@/lib/capture-context';
 import { SessionProvider, useSession } from '@/lib/session';
 import { VaultProvider } from '@/lib/vault';
@@ -33,7 +34,9 @@ function Gate() {
   if (status === 'signedOut') return <SignInScreen />;
   return (
     <CaptureProvider>
-      <AppTabs />
+      <LinkProvider>
+        <AppTabs />
+      </LinkProvider>
     </CaptureProvider>
   );
 }

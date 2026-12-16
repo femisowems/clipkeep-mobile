@@ -80,6 +80,21 @@ the backend's `lambda/shared.ts`. A zero-dependency contract
 test (`npm run test:contract`) pins the record schema, the push
 caps, and the serializer against that contract in CI.
 
+## Device linking
+
+Settings → Linked Devices links this phone directly to
+ClipKeep on a Mac over the same Wi-Fi — no account, nothing
+stored in ClipKeep's cloud, no backup. Pairing is an
+8-character code (QR as the shortcut) plus four confirm
+words checked on both screens; after that the devices
+remember each other and sync the whole library — Protected
+rooms sealed — whenever both apps are open on the same
+Wi-Fi. The protocol is specified in
+[docs/DEVICE-LINKING.md](docs/DEVICE-LINKING.md) and pinned
+by `npm run test:link`; the native half (Bonjour + TCP) is
+the local Expo module in `modules/clipkeep-link`, so
+linking needs a native build, not just an OTA update.
+
 ## Sign-in
 
 Passwordless, same as everywhere in ClipKeep:
