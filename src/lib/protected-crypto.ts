@@ -159,8 +159,15 @@ export function sealContent(
   room: ProtectedEnvelope['room'],
   content: ProtectedContent,
   blob?: ProtectedEnvelope['blob'],
+  /** Caller-supplied nonce — device linking seals
+   *  deterministically (nonce derived from key + content
+   *  hash) so an unchanged record's envelope is byte-stable
+   *  across sync rounds and the digest does not churn.
+   *  Every other caller leaves this unset and gets a fresh
+   *  random nonce. */
+  fixedNonce?: Uint8Array,
 ): ProtectedEnvelope {
-  const nonce = randomBytes(NONCE_BYTES);
+  const nonce = fixedNonce ?? randomBytes(NONCE_BYTES);
   const ct = gcm(key, nonce).encrypt(utf8ToBytes(JSON.stringify(content)));
   const envelope: ProtectedEnvelope = {
     v: 1,
@@ -203,8 +210,14 @@ export interface SealedBlob {
   nonce: Uint8Array;
 }
 
-export function sealBlob(key: Uint8Array, plaintext: Uint8Array): SealedBlob {
-  const nonce = randomBytes(NONCE_BYTES);
+export function sealBlob(
+  key: Uint8Array,
+  plaintext: Uint8Array,
+  /** Deterministic nonce for device linking — see
+   *  sealContent's fixedNonce. */
+  fixedNonce?: Uint8Array,
+): SealedBlob {
+  const nonce = fixedNonce ?? randomBytes(NONCE_BYTES);
   const bytes = gcm(key, nonce).encrypt(plaintext);
   return { bytes, sha256Hex: bytesToHex(sha256(bytes)), nonce };
 }

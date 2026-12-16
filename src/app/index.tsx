@@ -44,6 +44,7 @@ import {
   captureSharedVideo,
 } from '@/lib/capture';
 import { useCapture } from '@/lib/capture-context';
+import { linkEngine } from '@/lib/link/engine';
 import {
   addExtraBoard,
   countPendingProtectedPush,
@@ -368,6 +369,20 @@ export default function GalleryScreen() {
     setPrivateCount(privateTotal);
     setCardStyle(summaryCardStyle);
   }, []);
+
+  // Device linking live rounds: a clip that arrives over
+  // the link while the Gallery is open appears without
+  // leaving the screen.
+  useEffect(() => {
+    let lastAppliedAt = linkEngine.getSnapshot().lastAppliedAt;
+    return linkEngine.subscribe(() => {
+      const next = linkEngine.getSnapshot().lastAppliedAt;
+      if (next !== lastAppliedAt) {
+        lastAppliedAt = next;
+        void reload();
+      }
+    });
+  }, [reload]);
 
   // Appearance applies immediately: returning to the Gallery
   // from Settings re-reads the summary-card style.

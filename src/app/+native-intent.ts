@@ -19,6 +19,13 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
       // the current clipboard.
       return '/?capture=1';
     }
+    if (pathname === '/link' || pathname === 'link') {
+      // A pairing QR scanned with the camera app: land on
+      // Settings, where the Linked Devices flow shows. The
+      // code itself is picked up by the link provider from
+      // the original URL — it never becomes a route param.
+      return '/settings';
+    }
     if (pathname === '/auth' || pathname === 'auth') {
       const code = new URLSearchParams(query.split('#')[0]).get('code');
       if (code) stashGoogleAuthCode(code);

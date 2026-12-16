@@ -2,7 +2,15 @@ import { randomUUID } from 'expo-crypto';
 import * as SQLite from 'expo-sqlite';
 
 import { deleteLocalDocumentFile } from './document';
-import { isDocumentClip, isLocalOnlyClip, isVideoClip, type LocalClip, type StoredClip } from './types';
+import { recordHash, recordWins } from './link/protocol';
+import {
+  isDocumentClip,
+  isLocalOnlyClip,
+  isVideoClip,
+  type ClipRecord,
+  type LocalClip,
+  type StoredClip,
+} from './types';
 import { deleteLocalVideoFile } from './video';
 
 /**
@@ -98,6 +106,14 @@ export const VAULT_CHECK_KEY = 'vaultCheck';
  *  signing out is not a throttle reset. */
 export const VAULT_PIN_FAILURES_KEY = 'vaultPinFailures';
 export const VAULT_PIN_LOCKED_UNTIL_KEY = 'vaultPinLockedUntil';
+/** Device linking (Dec 16, 2026): the pinned peers and the
+ *  local-change counter the link engine polls for live push.
+ *  Device-local like the vault state — the sign-out wipe
+ *  preserves them, because a link is between devices, not
+ *  between accounts. The link identity's secret key lives
+ *  in SecureStore, never in this table. */
+export const LINK_PEERS_KEY = 'linkPeers';
+export const LINK_CHANGE_COUNTER_KEY = 'linkChangeCounter';
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -203,6 +219,38 @@ export async function setMetaValue(key: string, value: string): Promise<void> {
   await setMeta(key, value);
 }
 
+/** The link engine's live-push signal: bumped whenever the
+ *  local library changes in a way a linked peer should hear
+ *  about (capture, mutation, cloud pull). Applying records
+ *  received over the link does NOT bump it — that change
+ *  came from the peer, and bumping would echo rounds. */
+export async function getLinkChangeCounter(): Promise<number> {
+  const raw = await getMetaValue(LINK_CHANGE_COUNTER_KEY);
+  const parsed = raw ? Number.parseInt(raw, 10) : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+async function bumpLinkChangeCounter(): Promise<void> {
+  const next = (await getLinkChangeCounter()) + 1;
+  await setMeta(LINK_CHANGE_COUNTER_KEY, String(next));
+}
+
+/** Whether any device is pinned for linking. A delete of a
+ *  never-cloud-synced clip normally drops the row outright;
+ *  with a linked peer the row must stay as a tombstone, or
+ *  the peer — which may already hold the clip from the
+ *  link — would send it straight back. */
+async function hasLinkedPeers(): Promise<boolean> {
+  const raw = await getMetaValue(LINK_PEERS_KEY);
+  if (!raw) return false;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Apply one pull page: upsert every row (tombstones included),
  *  then advance the watermark to the page's last rev. A record
  *  carrying a `protected` envelope lands in its room (the
@@ -276,6 +324,7 @@ export async function applyPullPage(items: StoredClip[], nextSinceRev: number): 
     }
   });
   await setMeta('lastRev', String(nextSinceRev));
+  if (items.length > 0) await bumpLinkChangeCounter();
 }
 
 interface PayloadRow {
@@ -391,7 +440,7 @@ export async function wipeLocalStore(): Promise<void> {
   // sign-out drops the whole library either way.
   try {
     const { Directory, Paths } = await import('expo-file-system');
-    for (const name of ['clipkeep-videos', 'clipkeep-files']) {
+    for (const name of ['clipkeep-videos', 'clipkeep-files', 'clipkeep-link-blobs']) {
       const dir = new Directory(Paths.document, name);
       if (!dir.exists) continue;
       for (const entry of dir.list()) {
@@ -420,7 +469,8 @@ export async function wipeLocalStore(): Promise<void> {
        '${PREF_EDGE_TAB_POSITION_KEY}',
        '${PREF_SUMMARY_CARD_STYLE_KEY}',
        '${VAULT_SALT_KEY}', '${VAULT_ITER_KEY}', '${VAULT_CHECK_KEY}',
-       '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}'
+       '${VAULT_PIN_FAILURES_KEY}', '${VAULT_PIN_LOCKED_UNTIL_KEY}',
+       '${LINK_PEERS_KEY}', '${LINK_CHANGE_COUNTER_KEY}'
      );`,
   );
 }
@@ -456,6 +506,7 @@ export async function insertLocalClip(
     room === 'sensitive' ? 1 : 0,
     room,
   );
+  await bumpLinkChangeCounter();
 }
 
 /** Ids of the live clips in the Sensitive room. The room is a
@@ -577,6 +628,7 @@ export async function markPushed(id: string, rev: number, current?: StoredClip):
       JSON.stringify(current),
       id,
     );
+    await bumpLinkChangeCounter();
     return;
   }
   const rows = await database.getAllAsync<PayloadRow>('SELECT payload FROM clips WHERE id = ?', id);
@@ -704,8 +756,9 @@ export async function mutateClip(
     // synced Private document tombstones like any record.
     deleteLocalDocumentFile(clip.document.file);
   }
-  if (clip.deleted && clip.rev === 0) {
+  if (clip.deleted && clip.rev === 0 && !(await hasLinkedPeers())) {
     await database.runAsync('DELETE FROM clips WHERE id = ?', id);
+    await bumpLinkChangeCounter();
     return null;
   }
   if (patch.room !== undefined && (isVideoClip(clip) || isDocumentClip(clip))) {
@@ -744,6 +797,7 @@ export async function mutateClip(
     JSON.stringify(clip),
     id,
   );
+  await bumpLinkChangeCounter();
   return clip;
 }
 
@@ -1188,4 +1242,107 @@ export async function getSummaryCardStyle(): Promise<SummaryCardStyle> {
 
 export async function setSummaryCardStyle(style: SummaryCardStyle): Promise<void> {
   await setMeta(PREF_SUMMARY_CARD_STYLE_KEY, style);
+}
+
+// MARK: - Device linking rows (Dec 16, 2026)
+
+/** Every row in the store with its room, tombstones
+ *  included — the link digest's input. Payloads come back
+ *  exactly as stored (open plaintext, room plaintext, room
+ *  sealed, or local video/document shape); turning them
+ *  into wire records is the link layer's job, because room
+ *  rows only ever travel sealed. */
+export async function listAllLinkRows(): Promise<
+  { clip: LocalClip; room: ClipRoom | null }[]
+> {
+  const database = await db();
+  const rows = await database.getAllAsync<{ payload: string; room: string | null }>(
+    'SELECT payload, room FROM clips ORDER BY createdAt ASC',
+  );
+  return rows.map((row) => ({
+    clip: JSON.parse(row.payload) as LocalClip,
+    room: row.room === 'private' || row.room === 'sensitive' ? row.room : null,
+  }));
+}
+
+/**
+ * Apply records received over a device link, last-writer-
+ * wins per record (updatedAt, then record hash — the same
+ * rule the digest exchange uses, re-checked here against
+ * the row as stored, because the local library may have
+ * moved since the digest was built).
+ *
+ * An applied record keeps this device's cloud bookkeeping:
+ * the existing rev rides along and the row is marked dirty,
+ * so if cloud sync is on the clip joins the cloud library
+ * on the next push exactly like a local capture would (and
+ * if sync is off, nothing leaves the phone). A protected
+ * record lands sealed in its room, exactly as a cloud pull
+ * lands it; materialization waits for the vault. A winning
+ * tombstone deletes local media bytes with the row, like a
+ * pulled tombstone does.
+ *
+ * Returns the ids actually applied (the caller then works
+ * out which blobs it still needs).
+ */
+export async function applyLinkRecords(records: ClipRecord[]): Promise<string[]> {
+  const database = await db();
+  const applied: string[] = [];
+  for (const record of records) {
+    const rows = await database.getAllAsync<{ payload: string; room: string | null }>(
+      'SELECT payload, room FROM clips WHERE id = ?',
+      record.id,
+    );
+    const existing =
+      rows.length > 0 ? (JSON.parse(rows[0].payload) as LocalClip) : null;
+    if (existing) {
+      // The local row's wire hash: a materialized Private
+      // video/document has no wire form of its own (its wire
+      // form is the sealed 'file' record), so on an
+      // updatedAt tie the local copy stands — it is the
+      // same clip, already opened. A strictly newer record
+      // (including a tombstone) still wins below.
+      const localHash = isLocalOnlyClip(existing)
+        ? null
+        : recordHash(stripServerFields(existing));
+      const candidate = { updatedAt: record.updatedAt, hash: recordHash(record) };
+      const current = { updatedAt: existing.updatedAt, hash: localHash ?? candidate.hash };
+      if (!recordWins(candidate, current)) continue;
+      if (record.deleted) {
+        if (isVideoClip(existing)) deleteLocalVideoFile(existing.video.file);
+        if (isDocumentClip(existing)) deleteLocalDocumentFile(existing.document.file);
+      }
+    }
+    const stored: StoredClip = {
+      ...record,
+      rev: existing?.rev ?? 0,
+      serverUpdatedAt: existing?.serverUpdatedAt ?? 0,
+    };
+    await database.runAsync(
+      `INSERT INTO clips (id, kind, board, pinned, deleted, createdAt, rev, payload, dirty, room, secret)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         kind = excluded.kind, board = excluded.board, pinned = excluded.pinned,
+         deleted = excluded.deleted, createdAt = excluded.createdAt,
+         payload = excluded.payload, dirty = 1,
+         room = excluded.room, secret = excluded.secret`,
+      stored.id,
+      stored.kind,
+      stored.board,
+      stored.pinned ? 1 : 0,
+      stored.deleted ? 1 : 0,
+      stored.createdAt,
+      stored.rev,
+      JSON.stringify(stored),
+      record.protected?.room ?? null,
+      record.protected?.room === 'sensitive' ? 1 : 0,
+    );
+    applied.push(record.id);
+  }
+  return applied;
+}
+
+function stripServerFields(clip: StoredClip): ClipRecord {
+  const { rev: _rev, serverUpdatedAt: _srv, ...rest } = clip;
+  return rest;
 }

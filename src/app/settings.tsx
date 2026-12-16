@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { LinkedDevicesSection } from '@/components/linked-devices';
 import { isValidPin, PassphraseInput, PIN_MIN_LENGTH } from '@/components/passphrase-input';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -529,6 +530,8 @@ export default function SettingsScreen() {
               ) : null}
             </ThemedView>
           </View>
+
+          <LinkedDevicesSection />
 
           <View style={styles.group}>
             <ThemedText style={[styles.groupLabel, { color: theme.textSecondary }]}>
