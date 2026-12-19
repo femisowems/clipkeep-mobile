@@ -12,6 +12,14 @@
   <a href="https://github.com/femisowems/clipkeep-mobile/blob/main/LICENSE"><img src="https://img.shields.io/github/license/femisowems/clipkeep-mobile" alt="License"></a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/gallery.png" width="480" alt="ClipKeep Mobile Gallery in Midnight theme: search, All clips / Pinned / Boards / Snippets summary cards, and the Sensitive and Private Protected rooms strip">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/protected.png" width="260" alt="ClipKeep Mobile Protected rooms locked screen: Sensitive and Private rooms behind one vault unlock">
+</p>
+
 ClipKeep for iOS and Android — the React Native companion to
 [ClipKeep for Mac](https://github.com/femisowems/clipkeep). A
 boards-first gallery (Design C) for the clips you deliberately save
