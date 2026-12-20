@@ -16,13 +16,7 @@
   <img src="https://raw.githubusercontent.com/femisowems/clipkeep/main/clipkeep-what-is.gif" width="720" alt="What ClipKeep is — everything you copy, kept.">
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/gallery.png" width="480" alt="ClipKeep Mobile Gallery in Midnight theme: search, All clips / Pinned / Boards / Snippets summary cards, and the Sensitive and Private Protected rooms strip">
-</p>
 
-<p align="center">
-  <img src="docs/screenshots/protected.png" width="260" alt="ClipKeep Mobile Protected rooms locked screen: Sensitive and Private rooms behind one vault unlock">
-</p>
 
 ClipKeep for iOS and Android — the React Native companion to
 [ClipKeep for Mac](https://github.com/femisowems/clipkeep). A
